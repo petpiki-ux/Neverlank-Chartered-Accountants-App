@@ -23,6 +23,7 @@ Safeguards (the same as the ZIMRA letter drafter, whose checks this reuses):
 import io
 import json
 import os
+from ai_models import resolve as _resolve_model
 import re
 from collections import OrderedDict
 from datetime import date, datetime
@@ -38,8 +39,8 @@ from models import (Document, Engagement, IncomeTaxComputation, PenaltyInterestC
 
 taxreports_bp = Blueprint("taxreports", __name__, url_prefix="/tax-reports")
 
-DEFAULT_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
-REPORT_MODEL = os.environ.get("TAX_REPORT_MODEL") or DEFAULT_MODEL     # set TAX_REPORT_MODEL on Render to use a stronger model for reports only
+DEFAULT_MODEL = _resolve_model(os.environ.get("ANTHROPIC_MODEL"))
+REPORT_MODEL = _resolve_model(os.environ.get("TAX_REPORT_MODEL") or DEFAULT_MODEL)     # set TAX_REPORT_MODEL on Render to use a stronger model for reports only
 LONG_TIMEOUT = 290            # seconds the AI may take over each of the two steps (analysis, then writing)
 THINKING_BUDGET = 8000        # tokens the AI may spend reasoning before the analysis (used only if this SDK/model supports it)
 ANALYSIS_TOKENS = 14000

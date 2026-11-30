@@ -20,6 +20,7 @@ Nothing here raises: every function returns a status instead, so an upload is ne
 import base64
 import io
 import os
+from ai_models import resolve as _resolve_model
 import re
 import shutil
 import subprocess
@@ -27,7 +28,7 @@ import tempfile
 
 IMAGE_EXTENSIONS = {"jpg", "jpeg", "png"}
 SCANNABLE_EXTENSIONS = IMAGE_EXTENSIONS | {"pdf"}
-DEFAULT_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+DEFAULT_MODEL = _resolve_model(os.environ.get("ANTHROPIC_MODEL"))
 MAX_PAGES = int(os.environ.get("OCR_MAX_PAGES", "20"))      # pages read per document; the rest are noted as not read
 PAGES_PER_REQUEST = 4                                        # page images per Claude request
 MAX_SIDE_PX = 1800                                           # longest side of a page image sent for reading

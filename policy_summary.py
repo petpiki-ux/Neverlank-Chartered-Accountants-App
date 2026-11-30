@@ -15,6 +15,7 @@ automatically - it's only ever shown as a hint on the add/edit form; the
 category a document actually lives under is always the person's own choice
 (see models.PolicyDocument.ai_suggested_category)."""
 import os
+from ai_models import resolve as _resolve_model
 import base64
 
 import anthropic
@@ -22,7 +23,7 @@ import anthropic
 from models import POLICY_CATEGORIES
 from legislation_summary import render_pdf_pages_to_images  # shared page-image fallback for a scanned PDF
 
-DEFAULT_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+DEFAULT_MODEL = _resolve_model(os.environ.get("ANTHROPIC_MODEL"))
 REQUEST_TIMEOUT = 90
 MAX_TEXT_CHARS = 60000  # generous for a policy document; truncated defensively beyond this
 

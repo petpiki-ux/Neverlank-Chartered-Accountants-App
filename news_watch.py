@@ -21,6 +21,7 @@ import hmac
 import ipaddress
 import json
 import os
+from ai_models import resolve as _resolve_model
 import re
 import socket
 import threading
@@ -443,13 +444,13 @@ def is_configured():
 
 
 def _model():
-    return os.environ.get("NEWS_WATCH_MODEL") or os.environ.get("ANTHROPIC_MODEL") or "claude-sonnet-4-5"
+    return _resolve_model(os.environ.get("NEWS_WATCH_MODEL") or os.environ.get("ANTHROPIC_MODEL"))
 
 
 def _call_triage(system, user_message, tool=TRIAGE_TOOL, max_tokens=6000):
     """(tool input dict, None) or (None, error). The only place the AI is called (tests replace it)."""
     import anthropic
-    default = os.environ.get("ANTHROPIC_MODEL") or "claude-sonnet-4-5"
+    default = _resolve_model(os.environ.get("ANTHROPIC_MODEL"))
     last = None
     for model in dict.fromkeys([_model(), default]):
         try:

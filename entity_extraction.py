@@ -21,6 +21,7 @@ app's other automated/AI-assisted features (sanctions_data.py's matching
 never claims a confirmed hit either).
 """
 import os
+from ai_models import resolve as _resolve_model
 import io
 import base64
 
@@ -29,7 +30,7 @@ import pdfplumber
 
 from models import PERSON_ROLES
 
-DEFAULT_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+DEFAULT_MODEL = _resolve_model(os.environ.get("ANTHROPIC_MODEL"))
 REQUEST_TIMEOUT = 90  # seconds - a multi-page scanned document can take a while to read
 MAX_PAGES = 5  # cap how many page images are sent in one call - keeps cost/size bounded for a large scanned filing
 MAX_TEXT_CHARS = 60000  # generous for a company registration document; truncated defensively beyond this

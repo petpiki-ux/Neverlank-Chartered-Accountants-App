@@ -20,10 +20,11 @@ web searches plus the model's own tokens), so it only ever runs when someone
 clicks the button for it.
 """
 import os
+from ai_models import resolve as _resolve_model
 
 import anthropic
 
-DEFAULT_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+DEFAULT_MODEL = _resolve_model(os.environ.get("ANTHROPIC_MODEL"))
 REQUEST_TIMEOUT = 90
 MAX_SEARCHES = 8
 

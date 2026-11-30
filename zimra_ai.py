@@ -22,10 +22,11 @@ Safeguards, in the order they matter:
 """
 import json
 import os
+from ai_models import resolve as _resolve_model
 import re
 from datetime import date, datetime
 
-DEFAULT_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+DEFAULT_MODEL = _resolve_model(os.environ.get("ANTHROPIC_MODEL"))
 REQUEST_TIMEOUT = 120
 MAX_LIBRARY_CHUNKS = 8
 MAX_LETTER_CHARS = 12000      # the ZIMRA letter text sent to the model

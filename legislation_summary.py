@@ -15,6 +15,7 @@ suggested practice areas in particular are never applied automatically -
 see models.LegislativeUpdate.set_areas, which only a person's own tagging
 ever calls."""
 import os
+from ai_models import resolve as _resolve_model
 import io
 import base64
 
@@ -23,7 +24,7 @@ import pdfplumber
 
 from models import LEGISLATIVE_UPDATE_AREAS, CASE_AUTHORITY_STATUSES
 
-DEFAULT_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+DEFAULT_MODEL = _resolve_model(os.environ.get("ANTHROPIC_MODEL"))
 REQUEST_TIMEOUT = 90  # seconds - a multi-page scanned gazette can take a while to read
 MAX_PAGES = 5  # cap how many page images are sent in one call - keeps cost/size bounded for a large scanned instrument
 MAX_TEXT_CHARS = 60000  # generous for a piece of legislation; truncated defensively beyond this

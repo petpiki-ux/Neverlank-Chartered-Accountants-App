@@ -17,6 +17,7 @@ Settings (Render > Environment): ANTHROPIC_API_KEY (already used by the other AI
 (falls back to ANTHROPIC_MODEL, then claude-sonnet-4-5).
 """
 import os
+from ai_models import resolve as _resolve_model
 import re
 import time
 from datetime import date, datetime
@@ -32,8 +33,8 @@ import zimra_ai
 from extensions import db
 from wp_editor import _check_writable, _doc_or_404, _ext, _fin_facts, _path, wpedit_bp
 
-MODEL = os.environ.get("WP_ASSIST_MODEL") or os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
-FALLBACK_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+MODEL = _resolve_model(os.environ.get("WP_ASSIST_MODEL") or os.environ.get("ANTHROPIC_MODEL"))
+FALLBACK_MODEL = _resolve_model(os.environ.get("ANTHROPIC_MODEL"))
 TIMEOUT = 100                 # seconds the AI may take over one answer
 MAX_TOKENS = 6000
 MAX_PAPER_CHARS = 60000       # how much of the paper is sent (the rest is cut, and Claude is told)

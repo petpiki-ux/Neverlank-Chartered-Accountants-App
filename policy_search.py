@@ -26,6 +26,7 @@ Every result is purely informational: it never files anything or changes
 any record - a person reads the answer and its cited sources and judges
 them."""
 import os
+from ai_models import resolve as _resolve_model
 import re
 import json
 import difflib
@@ -36,7 +37,7 @@ from models import PolicyDocument, PolicyAskCache
 
 import policy_chunking
 
-DEFAULT_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+DEFAULT_MODEL = _resolve_model(os.environ.get("ANTHROPIC_MODEL"))
 REQUEST_TIMEOUT = 90
 MAX_CANDIDATES = 8  # how many filed documents get handed to the model as context
 EXCERPT_CHARS = 3000  # per-chunk slice included in the prompt

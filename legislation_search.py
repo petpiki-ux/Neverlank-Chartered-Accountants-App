@@ -41,6 +41,7 @@ in this app: it never files anything or changes any record - a person reads
 the answer and its cited sources and judges them, the same as with the
 per-update AI summaries."""
 import os
+from ai_models import resolve as _resolve_model
 import re
 import json
 import difflib
@@ -53,7 +54,7 @@ import legislation_chunking
 import legislation_index
 import legislation_understand
 
-DEFAULT_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+DEFAULT_MODEL = _resolve_model(os.environ.get("ANTHROPIC_MODEL"))
 REQUEST_TIMEOUT = 90
 # The web server gives a request 120 seconds in all, so the AI is given less than that, and is never retried on a timeout (a retry would
 # push the whole request over the limit and the person would see a raw network error instead of a clear message).
