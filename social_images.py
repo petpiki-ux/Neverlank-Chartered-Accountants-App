@@ -157,7 +157,7 @@ def graphic_edit(image_id):
     if request.method == "POST":
         f = request.form
         raw = {k: f.get(k, "") for k in G.LIMITS}
-        raw.update(style=f.get("style"), theme=f.get("theme"), size=f.get("size"), points=f.get("points", ""), paab=bool(f.get("paab")))
+        raw.update(style=f.get("style"), theme=f.get("theme"), size=f.get("size"), points=f.get("points", ""), paab=bool(f.get("paab")), contacts=bool(f.get("contacts")))
         raw["slides"] = [{"title": f.get(f"slide_title_{i}", ""), "body": f.get(f"slide_body_{i}", "")} for i in range(1, G.MAX_SLIDES + 1)]
         spec = G.clean_spec(raw)
         img.label = one_line(f.get("label"), 80) or img.label
@@ -187,7 +187,7 @@ def graphic_redraft(image_id):
     else:
         drafted, info = design_with_ai(post, spec["style"], spec["size"], one_line(request.form.get("instruction"), 500))
         if drafted:
-            _save_spec(img, dict(drafted, theme=spec["theme"], paab=spec["paab"], footer=spec["footer"]))
+            _save_spec(img, dict(drafted, theme=spec["theme"], paab=spec["paab"], contacts=spec.get("contacts", True), footer=spec["footer"]))
             img.ai_used = True
             _reopen_if_changed(post, True)
             if info:

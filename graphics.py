@@ -67,6 +67,8 @@ MAX_POINTS, MAX_SLIDES = 4, 8
 SLIDE_LIMITS = {"title": 70, "body": 200}
 DEFAULT_FOOTER = "www.neverlank.co.zw"
 PAAB_LINE = "PAAB Firm No. Z10110"
+CONTACT_PHONES = "Call/WhatsApp +263718110832 / +263783150610"
+CONTACT_EMAIL = "info@neverlank.co.zw"
 FIRM = "NEVERLANK"
 FIRM_DESC = "Chartered Accountants"
 
@@ -104,6 +106,7 @@ def clean_spec(raw, size_key=None):
             slides.append({"title": _line(s.get("title"), SLIDE_LIMITS["title"]), "body": _para(s.get("body"), SLIDE_LIMITS["body"])})
     spec["slides"] = slides
     spec["paab"] = bool(raw.get("paab", True))
+    spec["contacts"] = bool(raw.get("contacts", True))
     spec["footer"] = spec["footer"] or DEFAULT_FOOTER
     return spec
 
@@ -214,10 +217,24 @@ class Canvas:
         self.d = ImageDraw.Draw(self.img)
         self.d.rectangle((self.m, self.safe_top + int(self.m * 0.55), self.m + int(96 * self.u), self.safe_top + int(self.m * 0.55) + max(5, int(9 * self.u))), fill=self.theme["fill"])
 
+    def _contact_lines(self):
+        """The phone numbers and e-mail, as one line if it fits across the graphic, otherwise as two."""
+        if not self.spec.get("contacts", True):
+            return [], None
+        font = _font("Medium", 22 * self.u)
+        one = f"{CONTACT_PHONES}   |   {CONTACT_EMAIL}"
+        width = self.W - 2 * self.m
+        lines = [one] if self.d.textlength(one, font=font) <= width else [CONTACT_PHONES, CONTACT_EMAIL]
+        return lines, font
+
     def footer(self):
-        """Logo, the firm's name, the website and (optionally) the PAAB number along the bottom. Returns the y where the content must stop."""
+        """Logo, the firm's name, the website and (optionally) the PAAB number along the bottom, with the phone numbers and e-mail under them.
+        Returns the y where the content must stop."""
         fh = int(min(self.W, self.H) * 0.125)
-        y0 = self.H - self.safe_bottom - self.m // 2 - fh
+        lines, cfont = self._contact_lines()
+        lh = int(30 * self.u)
+        ch = (len(lines) * lh + int(24 * self.u)) if lines else 0
+        y0 = self.H - self.safe_bottom - self.m // 2 - fh - ch
         self.d.line((self.m, y0, self.W - self.m, y0), fill=self.theme["fill"], width=max(2, int(3 * self.u)))
         ls = int(fh * 0.8)
         logo = _logo(ls)
@@ -235,6 +252,10 @@ class Canvas:
         self.d.text((right, ty + int(ls * 0.12)), site, font=f3, fill=self.theme["text"], anchor="ra")
         if self.spec.get("paab"):
             self.d.text((right, ty + int(ls * 0.12) + 36 * self.u), PAAB_LINE, font=_font("Regular", 20 * self.u), fill=self.theme["muted"], anchor="ra")
+        cy = y0 + fh + int(14 * self.u)
+        for line in lines:
+            self.d.text((self.m, cy), line, font=cfont, fill=self.theme["text"])
+            cy += lh
         return y0 - int(self.m * 0.35)
 
     def _spaced_text(self, x, y, text, font, fill, spacing):

@@ -34,6 +34,7 @@
   <label for="footer">Website shown at the bottom</label>
   <input type="text" id="footer" name="footer" value="{{ spec.footer }}" maxlength="60">
   <label style="font-weight:normal;"><input type="checkbox" name="paab" value="1" style="width:auto;"{% if spec.paab %} checked{% endif %}> Show the PAAB firm number at the bottom</label>
+  <label style="font-weight:normal;"><input type="checkbox" name="contacts" value="1" style="width:auto;"{% if spec.contacts %} checked{% endif %}> Show the phone numbers and e-mail at the bottom</label>
   <button type="submit" class="btn gold" style="margin-top:10px;">Save and redraw</button>
 </form>
 

@@ -339,7 +339,7 @@ def video_redraft(video_id):
         spec = V.clean_spec(video.spec)
         drafted, info = design_with_ai(post, one_line(request.form.get("instruction"), 500))
         if drafted:
-            _save_spec(video, dict(drafted, theme=spec["theme"], paab=spec["paab"], footer=spec["footer"]), ai_used=True)
+            _save_spec(video, dict(drafted, theme=spec["theme"], paab=spec["paab"], contacts=spec.get("contacts", True), footer=spec["footer"]), ai_used=True)
             _reopen_if_changed(post, True)
             if info:
                 post.ai_flags = "\n".join(filter(None, [post.ai_flags or ""] + info))[:3000]

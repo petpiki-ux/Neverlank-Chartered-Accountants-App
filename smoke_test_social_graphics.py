@@ -224,5 +224,17 @@ with app.app_context():
     check(SocialImage.query.filter_by(post_id=SocialPost.query.filter_by(title="No graphic").first().id).count() == 0 and SocialImage.query.filter_by(post_id=SocialPost.query.filter_by(title="Idea only").first().id).count() == 0, "no graphic unless asked, and none for a saved idea")
 check(staff.post("/social/new", data={"title": "x", "with_graphic": "1", "mode": "ai"}).status_code == 403, "staff still cannot")
 
+# ---- the phone numbers and e-mail along the bottom
+import graphics as _G
+check(_G.CONTACT_EMAIL == "info@neverlank.co.zw" and "+263718110832" in _G.CONTACT_PHONES and "+263783150610" in _G.CONTACT_PHONES, "the contact details are the firm's two numbers and the info@ e-mail")
+_base = dict(style="tip", theme="navy", title="Pay PAYE on time", body="Due by the 10th.", kicker="TAX TIP")
+check(_G.clean_spec(_base)["contacts"] is True and _G.clean_spec(dict(_base, contacts=False))["contacts"] is False, "contacts are on by default and can be switched off")
+for _size in ("linkedin", "instagram", "x", "story", "facebook", "youtube", "linkedin_portrait"):
+    _on, _p = _G.render(_G.clean_spec(dict(_base, size=_size)))
+    _off, _ = _G.render(_G.clean_spec(dict(_base, size=_size, contacts=False)))
+    check(_on != _off and not _p, f"{_size}: the contact line is drawn and nothing is pushed off the picture")
+_long = dict(_base, size="linkedin", title="A fairly long headline about the VAT changes for small business owners", body="x " * 130, style="banner", cta="Get the free calendar")
+check(not _G.render(_G.clean_spec(_long))[1] or "too long" in " ".join(_G.render(_G.clean_spec(_long))[1]), "a long text is still checked for fit with the contact line in")
+
 print(len(fails), "failure(s)")
 sys.exit(1 if fails else 0)
