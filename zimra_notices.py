@@ -56,6 +56,15 @@ DEFAULT_SLEEP_SECONDS = 1.5  # politeness delay between requests to ZIMRA's own 
 TITLE_MAX_LEN = 200  # matches models.LegislativeUpdate.title's column width
 
 DOWNLOAD_LINK_RE = re.compile(r"[?&]download=(\d+)(?::([\w-]+))?")
+MAX_NOTICE_BYTES = 25 * 1024 * 1024
+
+
+def is_zimra_url(url):
+    """Only ever download from ZIMRA's own site (the link comes from a web page, so it is checked, not trusted)."""
+    from urllib.parse import urlparse
+    p = urlparse(url or "")
+    host = (p.hostname or "").lower()
+    return p.scheme == "https" and (host == "zimra.co.zw" or host.endswith(".zimra.co.zw"))
 
 
 def _legislative_updates_dir():
@@ -219,9 +228,13 @@ def import_notices(dry_run=False, max_pages=None, limit=None, sleep_seconds=DEFA
     return {"found": len(notices), "imported": imported, "failed": failed}
 
 
-def _import_one_notice(notice, created_by_id, log):
+def _import_one_notice(notice, created_by_id, log, note=None):
+    if not is_zimra_url(notice["download_url"]):
+        raise ValueError("the download link is not on zimra.co.zw - skipped")
     resp = _fetch(notice["download_url"])
     resp.raise_for_status()
+    if len(resp.content) > MAX_NOTICE_BYTES:
+        raise ValueError("the file is over 25 MB - skipped")
     content_type = resp.headers.get("Content-Type", "")
     if "pdf" not in content_type.lower() and not resp.content[:5].startswith(b"%PDF"):
         raise ValueError(f"download didn't look like a PDF (Content-Type: {content_type!r}) - skipped")
@@ -230,7 +243,7 @@ def _import_one_notice(notice, created_by_id, log):
         instrument_type="Notice",
         title=notice["title"],
         source_reference=notice["source_reference"],
-        summary=f"Imported from ZIMRA Public Notices ({ZIMRA_BASE_URL}{ZIMRA_NOTICES_PATH}) - see the AI summary below once generated.",
+        summary=note or f"Imported from ZIMRA Public Notices ({ZIMRA_BASE_URL}{ZIMRA_NOTICES_PATH}) - see the AI summary below once generated.",
         created_by_id=created_by_id,
     )
     db.session.add(update)
@@ -263,3 +276,4 @@ def _import_one_notice(notice, created_by_id, log):
     legislation_chunking.ensure_chunks(update)
     db.session.commit()
     log(f"  saved (ai_status={ai_status})")
+    return update

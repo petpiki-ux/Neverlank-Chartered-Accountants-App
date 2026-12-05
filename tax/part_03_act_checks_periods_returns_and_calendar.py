@@ -535,6 +535,7 @@ def _render_legislative_updates(**extra):
         ask_question=None, ask_status=None, ask_answer=None, ask_citations=None, ask_candidates=None,
         ask_from_cache=False, ask_cache_hit_count=None, ask_cache_id=None, ask_lesson=None,
         ask_structured=None, ask_sources=None, ask_understood=None, ask_followup_of=None, ask_memo=None, ask_cite=None,
+        zimra_watch=zimra_notice_watch.card_state(),
     )
     context.update(extra)
     return render_template("tax/legislative_updates.html", **context)
@@ -543,6 +544,9 @@ def _render_legislative_updates(**extra):
 @tax_bp.route("/legislative-updates")
 @login_required
 def list_legislative_updates():
+    # ZIMRA's new Public Notices are picked up in the background when the last check is old (see zimra_notice_watch.py)
+    if user_has_permission(current_user, "manage_legislative_updates") and zimra_notice_watch.needs_check():
+        zimra_notice_watch.start_check(False)
     return _render_legislative_updates()
 
 

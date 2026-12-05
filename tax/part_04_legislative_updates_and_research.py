@@ -2,6 +2,32 @@
 
 See __init__.py: all parts share one set of names, exactly as the single file tax.py did."""
 
+@tax_bp.route("/legislative-updates/zimra-check", methods=["POST"])
+@login_required
+def zimra_check_now():
+    """"Check ZIMRA now": looks for new Public Notices and files them (in the background; reload the page in a minute or two)."""
+    if not user_has_permission(current_user, "manage_legislative_updates"):
+        abort(403)
+    if zimra_notice_watch.start_check(True):
+        flash("Checking ZIMRA's Public Notices now. New notices are filed one by one, which takes a few minutes; reload this page to see them.", "info")
+    else:
+        flash("A check is already running.", "info")
+    return redirect(url_for("tax.list_legislative_updates"))
+
+
+@tax_bp.route("/legislative-updates/zimra-cron", methods=["GET", "POST"])
+def zimra_check_cron():
+    """For a Render Cron Job or any timer: /tax/legislative-updates/zimra-cron?token=THE_SECRET. Needs ZIMRA_NOTICES_TOKEN (or NEWS_WATCH_TOKEN) on the server."""
+    import hmac
+    from flask import jsonify
+    secret = zimra_notice_watch.cron_secret()
+    given = request.values.get("token") or ""
+    if not secret or not hmac.compare_digest(secret.encode(), given.encode()):
+        abort(404)
+    started = zimra_notice_watch.start_check(False)
+    return jsonify(ok=True, message="A check was started." if started else "A check is already running.")
+
+
 @tax_bp.route("/legislative-updates/ask", methods=["POST"])
 @login_required
 def ask_legislative_updates():
