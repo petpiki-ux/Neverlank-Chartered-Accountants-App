@@ -175,4 +175,27 @@ with app.app_context():
 n_fetch = len(FETCHED); partner.get("/tax/legislative-updates")
 check(len(FETCHED) == n_fetch, "and does not check again straight away")
 os.environ.pop("ZIMRA_NOTICE_WATCH")
+
+# ---- order on the page: highest notice number first
+class U:
+    def __init__(self, title, zid=None, typ="Notice"):
+        self.title, self.instrument_type = title, typ
+        self.source_reference = f"ZIMRA Public Notice #{zid}" if zid else None
+mix = [U("Public Notice 17 of 2025 Old one", 4473), U("Public Notice 9 of 2026 Early", 4400), U("Public Notice 61 of 2026 Returns", 4556), U("Public Notice 100 of 2026 Big number", 4600),
+       U("Public Notice 60 of 2026 TIPs", 4555), U("Public Notice 45 Excise Special Surtax Return", 4532), U("Notice on Repatriation of Zimbabweans", 4526),
+       U("Government Notice 5 of 2026", None), U("Some Act", None, "Act"), U("Public Notice 58 of 2026 QPD", 4553)]
+out = [u.title for u in W.sort_notices([u for u in mix if u.instrument_type == "Notice"])]
+check(out[:3] == ["Public Notice 100 of 2026 Big number", "Public Notice 61 of 2026 Returns", "Public Notice 60 of 2026 TIPs"], "ZIMRA notices run from the highest number down (100 comes before 61, not after it)")
+check(out.index("Public Notice 58 of 2026 QPD") < out.index("Public Notice 9 of 2026 Early") < out.index("Public Notice 17 of 2025 Old one"), "2026 notices come before 2025 ones, and 9 comes after 58")
+check(out.index("Public Notice 45 Excise Special Surtax Return") > out.index("Public Notice 58 of 2026 QPD") and out.index("Notice on Repatriation of Zimbabweans") > out.index("Public Notice 45 Excise Special Surtax Return"), "a title without a year or a number takes its place from its neighbours on ZIMRA's list")
+check(out[-1] == "Government Notice 5 of 2026", "a Notice that did not come from ZIMRA goes after them")
+page_order = W.order_for_page(mix)
+check([u.title for u in page_order if u.instrument_type != "Notice"] == ["Some Act"] and page_order[8].title == "Some Act", "other kinds of entry keep their places")
+with app.app_context():
+    for i, n in ((7001, 9), (7002, 100), (7003, 61)):
+        db.session.add(LegislativeUpdate(instrument_type="Notice", title=f"Public Notice {n} of 2026 Order test", source_reference=f"ZIMRA Public Notice #{i}", created_by_id=aid))
+    db.session.commit()
+pg = partner.get("/tax/legislative-updates").get_data(as_text=True)
+pos = [pg.find(f"Public Notice {n} of 2026 Order test") for n in (100, 61, 9)]
+check(all(p > 0 for p in pos) and pos == sorted(pos), "the Legislative Update Control page lists them highest number first")
 print(len(fails), "failure(s)"); sys.exit(1 if fails else 0)

@@ -526,6 +526,7 @@ def delete_tax_checklist_item(item_id):
 
 def _render_legislative_updates(**extra):
     updates = LegislativeUpdate.query.order_by(LegislativeUpdate.effective_date.desc().nullslast(), LegislativeUpdate.created_at.desc()).all()
+    updates = zimra_notice_watch.order_for_page(updates)      # ZIMRA Public Notices: highest number first
     context = dict(
         updates=updates, tax_heads=TAX_HEADS,
         can_edit=user_has_permission(current_user, "manage_legislative_updates"),

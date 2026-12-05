@@ -233,3 +233,62 @@ def start_check(manual=False):
                 db.session.remove()
     threading.Thread(target=run, daemon=True).start()
     return True
+
+
+# ------------------------------------------------------------------ order on the Legislative Update Control page
+_NUMBER_RE = re.compile(r"public\s+notice\s+(?:no\.?\s*)?(\d+)(?:\s+of\s+(\d{4}))?", re.I)
+_ID_RE = re.compile(r"ZIMRA Public Notice #(\d+)")
+
+
+def _zimra_id(update):
+    m = _ID_RE.search(getattr(update, "source_reference", None) or "")
+    return int(m.group(1)) if m else None
+
+
+def sort_notices(notices):
+    """The filed Notices with ZIMRA's Public Notices first, highest number first (Public Notice 61 of 2026, 60 of 2026 ... 17 of 2025), then
+    any other Notice in the order it came in. A ZIMRA title without a year ("Public Notice 45 Excise ...") or without a number ("Notice on
+    Repatriation ...") takes its place from the numbered notices ZIMRA filed next to it (ZIMRA's own ids run in the order it posted them)."""
+    notices = list(notices)
+    info = {}
+    numbered = []                                        # (zimra id, year, number) of titles that give both
+    for u in notices:
+        zid = _zimra_id(u)
+        if zid is None:
+            continue
+        m = _NUMBER_RE.search(u.title or "")
+        num = int(m.group(1)) if m else None
+        year = int(m.group(2)) if m and m.group(2) else None
+        info[id(u)] = [zid, year, num]
+        if num is not None and year is not None:
+            numbered.append((zid, year, num))
+    numbered.sort()
+    for u in notices:
+        row = info.get(id(u))
+        if not row or (row[1] is not None and row[2] is not None) or not numbered:
+            continue
+        before = [n for n in numbered if n[0] <= row[0]]
+        near = before[-1] if before else numbered[0]       # the numbered notice posted just before it (or the first after)
+        if row[1] is None:
+            row[1] = near[1]
+        if row[2] is None:
+            row[2] = near[2] + 0.5
+    def key(item):
+        pos, u = item
+        row = info.get(id(u))
+        if row and row[1] is not None and row[2] is not None:
+            return (0, -row[1], -row[2], -row[0], pos)
+        if row:
+            return (0, 0, 0, -row[0], pos)                  # no year or number could be worked out: after the numbered ones, newest filed first
+        return (1, 0, 0, 0, pos)
+    return [u for _pos, u in sorted(enumerate(notices), key=key)]
+
+
+def order_for_page(updates):
+    """`updates` with the Notice entries put in that order, in the places Notices already occupy, so every other class keeps its order."""
+    updates = list(updates)
+    slots = [i for i, u in enumerate(updates) if u.instrument_type == "Notice"]
+    for i, u in zip(slots, sort_notices([updates[i] for i in slots])):
+        updates[i] = u
+    return updates
+
