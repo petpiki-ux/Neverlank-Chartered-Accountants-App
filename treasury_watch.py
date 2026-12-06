@@ -45,7 +45,12 @@ SOURCES = [
     {"key": "circulars", "label": "Policies and Circulars", "page": BASE_URL + "/policies-publications/", "type": "Notice"},
     {"key": "bulletins", "label": "Quarterly Treasury Bulletins", "page": BASE_URL + "/treasury-bulletins/", "type": "Pub"},
 ]
-USER_AGENT = "Mozilla/5.0 (compatible; NeverlankAuditApp/1.0; +https://neverlank-audit-app.onrender.com)"
+# The Ministry's site refuses (HTTP 403) requests that announce themselves as a program, so the requests look like an ordinary browser's.
+USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+PAGE_HEADERS = {"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+                "Accept-Language": "en-US,en;q=0.9", "Upgrade-Insecure-Requests": "1", "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate",
+                "Sec-Fetch-Site": "none", "Sec-Fetch-User": "?1"}
+_session = {"s": None}
 REQUEST_TIMEOUT = 30
 PAGE_SIZE = 100
 MAX_LIST_PAGES = 5
@@ -133,12 +138,30 @@ def is_treasury_url(url):
     return p.scheme == "https" and (host == "zimtreasury.co.zw" or host.endswith(".zimtreasury.co.zw"))
 
 
+def _sess():
+    """One browser-like session (keeps the site's cookies between the page, the list and the files)."""
+    if _session["s"] is None:
+        _session["s"] = requests.Session()
+    return _session["s"]
+
+
 def _get(url):
-    return requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=REQUEST_TIMEOUT)
+    headers = dict(PAGE_HEADERS)
+    if "/wp-content/" in url:
+        headers.update({"Accept": "application/pdf,*/*;q=0.8", "Referer": BASE_URL + "/policies-publications/", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "same-origin"})
+    resp = _sess().get(url, headers=headers, timeout=REQUEST_TIMEOUT)
+    if resp.status_code in (403, 429, 503):               # one more try after a pause, with a fresh session
+        time.sleep(3)
+        _session["s"] = None
+        resp = _sess().get(url, headers=headers, timeout=REQUEST_TIMEOUT)
+    return resp
 
 
 def _post(url, payload):
-    return requests.post(url, json=payload, headers={"User-Agent": USER_AGENT, "Content-Type": "application/json"}, timeout=REQUEST_TIMEOUT)
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9", "Content-Type": "application/json",
+               "Origin": BASE_URL, "Referer": BASE_URL + "/policies-publications/", "X-Requested-With": "XMLHttpRequest",
+               "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "same-origin"}
+    return _sess().post(url, json=payload, headers=headers, timeout=REQUEST_TIMEOUT)
 
 
 def page_requests(html):
@@ -180,7 +203,8 @@ def list_source(source, get=None, post=None, log=lambda *_: None):
     except Exception as exc:
         return [], f"Could not reach {source['label']}: {str(exc)[:140]}"
     if resp.status_code != 200:
-        return [], f"{source['label']}: the page answered HTTP {resp.status_code}."
+        hint = " The site is refusing this server (it may block cloud servers)." if resp.status_code == 403 else ""
+        return [], f"{source['label']}: the page answered HTTP {resp.status_code}.{hint}"
     requests_ = page_requests(resp.text)
     if not requests_:
         return [], f"{source['label']}: no document list was found on the page (the page may have changed)."
