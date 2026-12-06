@@ -32,6 +32,28 @@
     {% if zimra_watch.token_set %}A timer can also call the check address (token is set).{% else %}For a check with nobody on the page, set ZIMRA_NOTICES_TOKEN on the server and have a timer open <code>/tax/legislative-updates/zimra-cron?token=...</code>.{% endif %}</p>
 </div>
 
+<div class="card" id="treasury-watch">
+  <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+    <h3 class="mt-0" style="margin-bottom:0;">Treasury circulars &amp; bulletins <span class="muted" style="font-weight:normal;font-size:12px;">filed here automatically from zimtreasury.co.zw</span></h3>
+    {% if can_edit %}<form method="post" action="{{ url_for('tax.treasury_check_now') }}" class="inline"><button type="submit" class="btn small gold"{% if treasury_watch.running %} disabled{% endif %}>{% if treasury_watch.running %}Checking...{% else %}Check Treasury now{% endif %}</button></form>{% endif %}
+  </div>
+  <p class="muted" style="font-size:12.5px;margin:8px 0 0;">
+    {% if treasury_watch.running %}Checking the Treasury website now - reload in a minute or two.
+    {% elif treasury_watch.checked_at %}Last checked {{ (treasury_watch.checked_at|cat).strftime('%d %b %Y %H:%M') }}. {{ treasury_watch.message }}
+    {% else %}Not checked yet. {% if treasury_watch.auto %}It will check the next time someone with access opens this page.{% else %}Press "Check Treasury now".{% endif %}{% endif %}
+    {% if treasury_watch.error %}<span style="color:#b3261e;"> {{ treasury_watch.error }}</span>{% endif %}
+  </p>
+  {% if treasury_watch.recent %}
+  <p style="font-size:12.5px;margin:8px 0 2px;"><strong>Filed automatically (latest first):</strong></p>
+  <ul style="margin:0;padding-left:18px;font-size:12.5px;">
+    {% for r in treasury_watch.recent[:6] %}<li><a href="#legislative-update-{{ r.id }}">{{ r.title }}</a> <span class="muted">({{ r.at }})</span></li>{% endfor %}
+  </ul>
+  {% endif %}
+  <p class="muted" style="font-size:11.5px;margin:8px 0 0;">Circulars and policies are filed as Notices, the quarterly Treasury Bulletins as Publications, each with its text and an AI summary - read the document itself before relying on the summary.
+    {% if treasury_watch.auto %}It checks by itself whenever this page is opened and the last check is over 6 hours old.{% endif %}
+    {% if treasury_watch.token_set %}A timer can also call the check address (token is set).{% else %}For a check with nobody on the page, set ZIMRA_NOTICES_TOKEN on the server and have a timer open <code>/tax/legislative-updates/treasury-cron?token=...</code>.{% endif %}</p>
+</div>
+
 <div class="card">
   <h3 class="mt-0">Search the library</h3>
   <p class="muted" style="font-size:12px;">

@@ -37,6 +37,7 @@ from werkzeug.utils import secure_filename
 
 from extensions import db
 import zimra_notice_watch
+import treasury_watch
 from models import visible_clients
 from models import (
     Engagement, User, RiskItem, Client,

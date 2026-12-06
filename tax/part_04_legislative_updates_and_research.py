@@ -28,6 +28,32 @@ def zimra_check_cron():
     return jsonify(ok=True, message="A check was started." if started else "A check is already running.")
 
 
+@tax_bp.route("/legislative-updates/treasury-check", methods=["POST"])
+@login_required
+def treasury_check_now():
+    """"Check Treasury now": looks for new Ministry of Finance circulars and bulletins and files them (in the background)."""
+    if not user_has_permission(current_user, "manage_legislative_updates"):
+        abort(403)
+    if treasury_watch.start_check(True):
+        flash("Checking the Ministry of Finance (Treasury) website now. New circulars are filed one by one, which takes a few minutes; reload this page to see them.", "info")
+    else:
+        flash("A Treasury check is already running.", "info")
+    return redirect(url_for("tax.list_legislative_updates"))
+
+
+@tax_bp.route("/legislative-updates/treasury-cron", methods=["GET", "POST"])
+def treasury_check_cron():
+    """For a Render Cron Job or any timer: /tax/legislative-updates/treasury-cron?token=THE_SECRET (same token as the ZIMRA one)."""
+    import hmac
+    from flask import jsonify
+    secret = treasury_watch.cron_secret()
+    given = request.values.get("token") or ""
+    if not secret or not hmac.compare_digest(secret.encode(), given.encode()):
+        abort(404)
+    started = treasury_watch.start_check(False)
+    return jsonify(ok=True, message="A check was started." if started else "A check is already running.")
+
+
 @tax_bp.route("/legislative-updates/ask", methods=["POST"])
 @login_required
 def ask_legislative_updates():
