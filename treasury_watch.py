@@ -277,9 +277,14 @@ def file_one(f, created_by_id, note=None, fetch=None):
     resp = (fetch or _get)(f["url"])
     if resp.status_code != 200:
         raise ValueError(f"HTTP {resp.status_code}")
-    if len(resp.content) > MAX_BYTES:
+    return file_pdf(f, resp.content, resp.headers.get("Content-Type") or "", created_by_id, note)
+
+
+def file_pdf(f, content, content_type, created_by_id, note=None):
+    """Files one PDF's bytes (downloaded by the app or uploaded by a person). f needs key, title, source {type, label}."""
+    if len(content) > MAX_BYTES:
         raise ValueError("over 25 MB")
-    if not resp.content[:5].startswith(b"%PDF") and "pdf" not in (resp.headers.get("Content-Type") or "").lower():
+    if not content[:5].startswith(b"%PDF") and "pdf" not in (content_type or "").lower():
         raise ValueError("not a PDF")
     kind = f["source"]["type"]
     update = LegislativeUpdate(instrument_type=kind, title=f["title"], source_reference=REF_PREFIX + f["key"],
@@ -291,7 +296,7 @@ def file_one(f, created_by_id, note=None, fetch=None):
     stored = f"leg{update.id}_{uuid.uuid4().hex[:8]}_{re.sub(r'[^A-Za-z0-9._-]+', '_', f['key'])[:80]}"
     path = os.path.join(directory, stored)
     with open(path, "wb") as fh:
-        fh.write(resp.content)
+        fh.write(content)
     update.original_filename, update.stored_filename = f["key"][:200], stored
     text, status, pages = sanctions_data.extract_pdf_text(path)
     update.extracted_text, update.extraction_status, update.page_count = text, status, pages
@@ -307,6 +312,74 @@ def file_one(f, created_by_id, note=None, fetch=None):
     legislation_chunking.ensure_chunks(update)
     db.session.commit()
     return update
+
+
+# ------------------------------------------------------------------ PDFs uploaded by a person (when the site refuses the server)
+def _source_for(name):
+    return SOURCES[1] if "bulletin" in name.lower() else SOURCES[0]
+
+
+def file_uploaded(items, created_by_id):
+    """items: [(file name, bytes)] already read from the upload. Files each PDF not yet on the library, one by one. Returns the state dict."""
+    if not _lock.acquire(blocking=False):
+        return {"message": "A check is already running."}
+    _running["on"] = True
+    state = read_state()
+    result = {"checked_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), "message": "", "error": "", "waiting": 0, "recent": state.get("recent", []),
+              "attempts": state.get("attempts", {})}
+    try:
+        filed_keys = _filed_keys()
+        filed = skipped = failed = 0
+        for name, content in items:
+            key = os.path.basename(name or "")
+            if key in filed_keys:
+                skipped += 1
+                continue
+            f = {"key": key, "title": clean_title(key) or key, "source": _source_for(key)}
+            try:
+                note = (f"Filed on {datetime.utcnow():%d %b %Y} from a PDF taken from the Ministry of Finance website ({f['source']['label']}). "
+                        "The summary below is the AI's reading; open the PDF to read the circular yourself.")
+                update = file_pdf(f, content, "", created_by_id, note)
+                filed += 1
+                filed_keys.add(key)
+                result["recent"] = ([{"id": update.id, "title": update.title, "at": datetime.utcnow().strftime("%d %b %Y %H:%M")}] + result["recent"])[:KEEP_RECENT]
+            except Exception:
+                db.session.rollback()
+                failed += 1
+        parts = [f"{filed} uploaded file(s) filed"]
+        if skipped:
+            parts.append(f"{skipped} already on the library")
+        if failed:
+            parts.append(f"{failed} could not be filed (not a PDF, or over 25 MB)")
+        result["message"] = ", ".join(parts) + "."
+        return result
+    except Exception as exc:
+        db.session.rollback()
+        result["error"], result["message"] = str(exc)[:200], "The upload could not be completed."
+        return result
+    finally:
+        _write_state(result)
+        _running["on"] = False
+        _lock.release()
+
+
+def start_upload(items, created_by_id):
+    """File uploaded PDFs in the background (or at once in tests). Returns True if started."""
+    if _running["on"]:
+        return False
+    if not BACKGROUND:
+        file_uploaded(items, created_by_id)
+        return True
+    app = current_app._get_current_object()
+
+    def run():
+        with app.app_context():
+            try:
+                file_uploaded(items, created_by_id)
+            finally:
+                db.session.remove()
+    threading.Thread(target=run, daemon=True).start()
+    return True
 
 
 # ------------------------------------------------------------------ the check

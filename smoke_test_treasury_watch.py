@@ -174,5 +174,50 @@ with app.app_context():
     check(LegislativeUpdate.query.filter_by(source_reference="Treasury file: Opened-Page-Circular.pdf").count() == 1, "opening the page after six hours checks Treasury by itself")
 os.environ.pop("TREASURY_WATCH")
 
+# ---- fallback: PDFs chosen by a person (site refuses the server)
+SITE.clear()
+def _upload(client, names, big=False):
+    data = {"pdfs": [(io.BytesIO(make_pdf(n.replace("-", " ")) + (b"\n%" + b"x" * 60000 if big else b"")), n) for n in names]}
+    return client.post("/tax/legislative-updates/treasury-upload", data=data, content_type="multipart/form-data")
+r = _upload(partner, ["Treasury-Circular-No-9-of-2026-Upload.pdf", "Q3-2026-Treasury-Bulletin.pdf", "readme.txt"])
+with app.app_context():
+    a = LegislativeUpdate.query.filter_by(source_reference="Treasury file: Treasury-Circular-No-9-of-2026-Upload.pdf").first()
+    b = LegislativeUpdate.query.filter_by(source_reference="Treasury file: Q3-2026-Treasury-Bulletin.pdf").first()
+    check(r.status_code == 302 and a and a.instrument_type == "Notice" and a.title == "Treasury Circular No 9 of 2026 Upload" and a.ai_summary, "uploaded circulars are filed as Notices with a readable title and the AI summary")
+    check(b and b.instrument_type == "Pub", "an uploaded file with 'bulletin' in its name is filed as a Publication")
+    check(LegislativeUpdate.query.filter(LegislativeUpdate.source_reference.like("Treasury file: readme%")).count() == 0, "a file that is not a PDF is ignored")
+    n = LegislativeUpdate.query.count()
+_upload(partner, ["Treasury-Circular-No-9-of-2026-Upload.pdf"])
+with app.app_context():
+    check(LegislativeUpdate.query.count() == n and "already on the library" in T.read_state()["message"], "a PDF already on the library is not filed twice")
+app.config["MAX_CONTENT_LENGTH"] = 100000
+r = _upload(partner, ["Big-One-Circular.pdf", "Big-Two-Circular.pdf", "Big-Three-Circular.pdf"], big=True)
+with app.app_context():
+    check(r.status_code == 302 and LegislativeUpdate.query.filter(LegislativeUpdate.source_reference.like("Treasury file: Big-%")).count() == 3, "a batch larger than the usual 25 MB request limit is accepted on this page")
+app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
+check(_upload(staff, ["Staff-Try.pdf"]).status_code == 403, "staff cannot upload")
+r = partner.post("/tax/legislative-updates/treasury-upload", data={}, content_type="multipart/form-data")
+check(r.status_code == 302, "pressing upload with nothing chosen just goes back with a message")
+SITE.update({CIRC: Resp(page_html("FOLDER_CIRC")), BULL: Resp(page_html("FOLDER_BULL"))})
+pg = partner.get("/tax/legislative-updates").get_data(as_text=True)
+check("download_treasury_pdfs.py" in pg and "treasury-upload" in pg, "the card shows the upload box")
+
+# ---- the script that runs on the person's own computer
+import importlib.util
+spec = importlib.util.spec_from_file_location("dl", os.path.join(os.path.dirname(os.path.abspath(__file__)), "download_treasury_pdfs.py")); dl = importlib.util.module_from_spec(spec); spec.loader.exec_module(dl)
+check(dl.folders_on_page(page_html("ABC==")) == [{"search": "", "orderBy": "post_modified", "orderType": "DESC", "selectedFolder": ["ABC=="]}], "the script reads the folder from the page")
+def dl_fetch(url, data=None, headers=None):
+    if url == dl.PAGES[0]: return page_html("FOLDER_CIRC").encode()
+    if url == dl.PAGES[1]: return page_html("FOLDER_BULL").encode()
+    if url == dl.API:
+        body = json.loads(data); items = FILES[body["selectedFolder"][0]]
+        return json.dumps({"files": items, "maxNumPages": 1}).encode()
+    return make_pdf(url)
+dl.fetch = dl_fetch; dl.time.sleep = lambda s: None
+FILES["FOLDER_CIRC"] = [f("Script-Circular-A"), f("Script-Picture", "jpg"), f("Script-Elsewhere", host="https://evil.example.com")]; FILES["FOLDER_BULL"] = [f("Script-Bulletin-B")]
+out = tempfile.mkdtemp(prefix="dl_"); sys.argv = ["x", out]
+check(dl.main() == 0 and sorted(os.listdir(out)) == ["Script-Bulletin-B.pdf", "Script-Circular-A.pdf"], "the script saves the PDFs (not pictures or other sites) into the folder")
+check(dl.main() == 0 and len(os.listdir(out)) == 2, "running it again skips files already saved")
+
 print("\nFAILED: %d" % len(fails) if fails else "\nALL PASSED")
 sys.exit(1 if fails else 0)

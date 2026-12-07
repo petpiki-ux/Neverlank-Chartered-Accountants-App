@@ -49,6 +49,16 @@
     {% for r in treasury_watch.recent[:6] %}<li><a href="#legislative-update-{{ r.id }}">{{ r.title }}</a> <span class="muted">({{ r.at }})</span></li>{% endfor %}
   </ul>
   {% endif %}
+  {% if can_edit %}
+  <details style="margin-top:8px;"{% if treasury_watch.error and '403' in treasury_watch.error %} open{% endif %}>
+    <summary style="cursor:pointer;font-size:12.5px;"><strong>The site refuses the server?</strong> File Treasury PDFs from your own computer</summary>
+    <form method="post" action="{{ url_for('tax.treasury_upload') }}" enctype="multipart/form-data" style="margin-top:6px;">
+      <p class="muted" style="font-size:12px;margin:0 0 6px;">Run <code>download_treasury_pdfs.py</code> on your computer (it saves every circular and bulletin into a folder called "Treasury PDFs"), then choose all the PDFs here. Files whose name contains "bulletin" are filed as Publications, the rest as Notices; a file already on the library is skipped.</p>
+      <input type="file" name="pdfs" accept=".pdf,application/pdf" multiple required>
+      <button type="submit" class="btn small gold">Upload and file</button>
+    </form>
+  </details>
+  {% endif %}
   <p class="muted" style="font-size:11.5px;margin:8px 0 0;">Circulars and policies are filed as Notices, the quarterly Treasury Bulletins as Publications, each with its text and an AI summary - read the document itself before relying on the summary.
     {% if treasury_watch.auto %}It checks by itself whenever this page is opened and the last check is over 6 hours old.{% endif %}
     {% if treasury_watch.token_set %}A timer can also call the check address (token is set).{% else %}For a check with nobody on the page, set ZIMRA_NOTICES_TOKEN on the server and have a timer open <code>/tax/legislative-updates/treasury-cron?token=...</code>.{% endif %}</p>

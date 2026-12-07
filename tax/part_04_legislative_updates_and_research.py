@@ -41,6 +41,26 @@ def treasury_check_now():
     return redirect(url_for("tax.list_legislative_updates"))
 
 
+@tax_bp.route("/legislative-updates/treasury-upload", methods=["POST"])
+@login_required
+def treasury_upload():
+    """For when zimtreasury.co.zw refuses the server: PDFs saved from the Ministry's pages are chosen here (many at once) and filed in the background."""
+    if not user_has_permission(current_user, "manage_legislative_updates"):
+        abort(403)
+    request.max_content_length = 300 * 1024 * 1024        # a whole folder of circulars at once (the app's usual limit is 25 MB per request)
+    items = []
+    for fs in request.files.getlist("pdfs"):
+        if fs and fs.filename and fs.filename.lower().endswith(".pdf"):
+            items.append((fs.filename, fs.read()))
+    if not items:
+        flash("Choose one or more PDF files first.", "danger")
+    elif treasury_watch.start_upload(items, current_user.id):
+        flash(f"{len(items)} PDF(s) received. They are filed one by one, which takes a few minutes; reload this page to see them.", "info")
+    else:
+        flash("A Treasury check or upload is already running - try again in a few minutes.", "info")
+    return redirect(url_for("tax.list_legislative_updates"))
+
+
 @tax_bp.route("/legislative-updates/treasury-cron", methods=["GET", "POST"])
 def treasury_check_cron():
     """For a Render Cron Job or any timer: /tax/legislative-updates/treasury-cron?token=THE_SECRET (same token as the ZIMRA one)."""
