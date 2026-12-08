@@ -123,10 +123,12 @@ def build_financial_statements_docx(engagement, statements, financial_statements
             t3.rows[0].cells[0].text, t3.rows[0].cells[1].text = "", "Revaluation reserve"
             _style_table(t3)
             res = rv["reserve"]
-            for label, v, bold in [("Balance at the start of the year", res["opening"], False),
-                                   ("Revaluation surplus/(deficit) recognised in other comprehensive income", res["surplus"], False),
-                                   ("Deferred tax on the revaluation", res["deferred_tax"], False),
-                                   ("Balance at the end of the year", res["closing"], True)]:
+            reserve_rows = ([("Balance at the start of the year", res["opening"], False),
+                             ("Revaluation surplus/(deficit) recognised in other comprehensive income", res["surplus"], False),
+                             ("Deferred tax on the revaluation", res["deferred_tax"], False)]
+                            + [(o["label"], o["amount"], False) for o in res.get("other") or []]
+                            + [("Balance at the end of the year", res["closing"], True)])
+            for label, v, bold in reserve_rows:
                 cells = t3.add_row().cells
                 cells[0].text, cells[1].text = label, _fmt_whole(v)
                 if bold:

@@ -179,6 +179,17 @@ with app.app_context():
     n = next((n for n in st["notes"] if n["title"] == "Property, plant and equipment"), None)
     check(n is not None and n.get("revaluation_note"), "the PPE note carries the revaluation disclosures")
     check(n is not None and n["reconciliation"]["ties_out"], "the note's register ties to the trial balance after REVAL")
+    # a journal posted to the revaluation reserve account shows in the reserve movement (and the closing balance moves with it)
+    from types import SimpleNamespace as _NS
+    _tr = _NS(reference="AJ-RES", description="Transfer from the revaluation reserve", applies_to="current", carry_to_current=True,
+              lines=[_NS(account_name="Revaluation Reserve", fs_category="other_reserves", debit=5000.0, credit=0.0),
+                     _NS(account_name="Retained earnings", fs_category="retained_earnings", debit=0.0, credit=5000.0)])
+    st2 = fin.build_all_statements(tbr.lines, list(tbr.adjustments) + [_tr], reporting_framework="ifrs_for_smes", cash_flow_method="indirect",
+                                   ppe_movement=mv_, ppe_policy_text=pol_, whole_numbers=True)
+    n2 = next((x for x in st2["notes"] if x["title"] == "Property, plant and equipment"), None)
+    rs2 = n2["revaluation_note"]["reserve"] if n2 else {}
+    check(rs2.get("other") and rs2["other"][0]["amount"] == -5000 and near(rs2["closing"], n["revaluation_note"]["reserve"]["closing"] - 5000, 1), "a journal posted to the reserve account appears in the reserve movement and lowers its closing balance by 5,000")
+    check(near(st2["totals"]["other_reserves"]["current"], st["totals"]["other_reserves"]["current"] - 5000, 1), "and the statement of financial position's other reserves moves by the same 5,000")
     # profit: revenue 1,100,000 - dep 22,000 + reversal 1,500 - deficit 6,000 - tax (-1,125)
     exp_profit = 1100000 - 22000 + 1500 - 6000 - (-1125)
     check(near(pl["profit_for_year"]["current"] if "profit_for_year" in pl else exp_profit, exp_profit, 2), "profit for the year %.2f" % exp_profit)

@@ -18,6 +18,7 @@
       <tr><td>Balance at the start of the year</td><td class="text-right">{{ '%.0f'|format(rvn.reserve.opening) }}</td></tr>
       <tr><td>Revaluation surplus/(deficit) recognised in other comprehensive income</td><td class="text-right">{{ '%.0f'|format(rvn.reserve.surplus) }}</td></tr>
       <tr><td>Deferred tax on the revaluation</td><td class="text-right">{{ '%.0f'|format(rvn.reserve.deferred_tax) }}</td></tr>
+      {% for o in rvn.reserve.other or [] %}<tr><td>{{ o.label }}</td><td class="text-right">{{ '%.0f'|format(o.amount) }}</td></tr>{% endfor %}
       <tr><td><strong>Balance at the end of the year</strong></td><td class="text-right"><strong>{{ '%.0f'|format(rvn.reserve.closing) }}</strong></td></tr>
     </tbody>
   </table>

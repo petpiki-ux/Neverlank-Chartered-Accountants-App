@@ -587,7 +587,7 @@ def build_notes(lines, totals, ppe_movement=None, ppe_policy_text=None, raw_tota
             note["movement"] = ppe_movement["by_class"]
             note["movement_total"] = reg_total
             if ppe_movement.get("revaluation_note"):
-                note["revaluation_note"] = ppe_movement["revaluation_note"]
+                note["revaluation_note"] = reserve_movement_with_adjustments(ppe_movement["revaluation_note"], adjustments, whole_numbers=raw_totals is not None)
             note["total"] = {"current": reg_total["closing_nbv"], "prior": reg_total["opening_nbv"]}
             if ppe_policy_text:
                 note["policy"] = str(ppe_policy_text)
@@ -638,6 +638,52 @@ _LOAN_WORDS = ("shareholder", "shareholders", "director", "directors", "member",
 def _is_owner_loan(name):
     n = (name or "").casefold()
     return "loan" in n and any(w in n for w in _LOAN_WORDS)
+
+
+def _is_reval_reserve_line(category, name):
+    """A journal line that sits on the revaluation reserve: mapped to Other reserves, or named as the revaluation reserve whatever it was mapped to."""
+    return category == "other_reserves" or "revaluation reserve" in (name or "").casefold()
+
+
+def reserve_movement_with_adjustments(rvn, adjustments, whole_numbers=False):
+    """The revaluation note's "Movement in the revaluation reserve" table, completed with every journal posted to the reserve account.
+    The valuation alone gives opening + surplus - deferred tax; a journal the preparer posts to the reserve (a transfer to retained earnings, a
+    correction, an amount posted by hand) is added as its own line so the closing balance agrees with Other reserves on the statement of financial
+    position and with the Statement of Changes in Equity. The REVAL journal itself is not counted twice (it is the surplus line). A prior-year
+    (restating) journal on the reserve restates the opening balance; any other journal is a movement of the year.
+    Returns a copy of `rvn` (the stored note is not changed) with reserve {"opening", "surplus", "deferred_tax", "other": [{"label", "amount"}], "closing"}."""
+    res = dict(rvn["reserve"])
+    opening, other = res["opening"], {}
+    for adj in adjustments or []:
+        ref = (getattr(adj, "reference", None) or "").strip()
+        if ref == "REVAL":
+            continue
+        prior = is_prior_adjustment(adj)
+        for line in adj.lines:
+            cat = CATEGORY_BY_CODE.get(line.fs_category)
+            name = (getattr(line, "account_name", None) or "").strip()
+            if not cat or cat["normal"] is None or not _is_reval_reserve_line(line.fs_category, name):
+                continue
+            if line.fs_category == "oci_items" and "deferred" in name.casefold():
+                continue
+            amount = (line.credit or 0.0) - (line.debit or 0.0)
+            if prior:
+                opening += amount
+            else:
+                label = f"{ref + ' - ' if ref else ''}{name or 'Adjustment'}"
+                other[label] = other.get(label, 0.0) + amount
+    rows = [{"label": k, "amount": v} for k, v in other.items() if abs(v) >= 0.005]
+    surplus, dt = res["surplus"], res["deferred_tax"]
+    if whole_numbers:
+        opening, surplus, dt = whole(opening), whole(surplus), whole(dt)
+        for r in rows:
+            r["amount"] = whole(r["amount"])
+        rows = [r for r in rows if r["amount"] != 0]
+    res.update({"opening": opening, "surplus": surplus, "deferred_tax": dt, "other": rows,
+                "closing": opening + surplus + dt + sum(r["amount"] for r in rows)})
+    out = dict(rvn)
+    out["reserve"] = res
+    return out
 
 
 def _movement_tables(codes, title, account_rows, cur, pri, adjustments):

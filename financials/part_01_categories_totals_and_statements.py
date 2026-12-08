@@ -500,7 +500,8 @@ def build_equity_statement(totals, pl):
             oci = (pl["total_comprehensive_income"]["current"] - pl["profit_for_year"]["current"]) if code == "other_reserves" else 0.0
             row = {
                 "label": label, "opening": opening, "movement": closing - opening,
-                "movement_desc": ("Other comprehensive income for the year (net of deferred tax)" if abs(oci) >= 0.5 else "Movement during the year"),
+                "movement_desc": (("Other comprehensive income for the year (net of deferred tax)"
+                                   + (" and other movements in the reserve" if abs((closing - opening) - oci) >= 0.5 else "")) if abs(oci) >= 0.5 else "Movement during the year"),
                 "closing": closing,
             }
         total_opening += opening
