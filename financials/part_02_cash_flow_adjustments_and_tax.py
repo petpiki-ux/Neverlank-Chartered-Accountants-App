@@ -119,12 +119,20 @@ def build_cash_flow(totals, pl, method="indirect", noncash=None):
     shares_move = move("share_capital") + move("share_premium")
     borrowings_move = move("long_term_borrowings") + move("short_term_borrowings")
     dividends_paid = -t["dividends_paid"]["current"]
+    # Movement in reserves other than the year's OCI (and other than a valuation or a transfer to retained earnings): a journal posted to the reserve
+    # account, e.g. a loan taken against the reserve or a finance cost credited to it. It is a real movement, so it is shown here; without it
+    # the borrowings or the profit it was posted against would move the cash flow with nothing on the other side and closing cash would not tie.
+    # (Only for the statements built from the trial balance and its journals - build_all_statements passes "reserve_excluded"; the prior-year
+    # comparative cash flow built from last year's figures (cf_prior.py) has no journals and is unchanged.)
+    reserve_other = (move("other_reserves") - move("oci_items") - float(noncash.get("reserve_excluded") or 0.0)) if "reserve_excluded" in noncash else 0.0
     financing_rows = [
         _row("Proceeds from shares issued", shares_move, category=["share_capital", "share_premium"]),
         _row("Proceeds from/(repayment of) borrowings", borrowings_move, category=["long_term_borrowings", "short_term_borrowings"]),
         _row("Dividends paid", dividends_paid, category="dividends_paid"),
     ]
-    net_financing = shares_move + borrowings_move + dividends_paid
+    if abs(reserve_other) >= 0.5:
+        financing_rows.append(_row("Movement in reserves (journals posted to the reserve; see the equity statement)", reserve_other, category="other_reserves"))
+    net_financing = shares_move + borrowings_move + dividends_paid + (reserve_other if abs(reserve_other) >= 0.5 else 0.0)
 
     net_movement = net_operating + net_investing + net_financing
     cash_open = t["cash"]["prior"]
@@ -162,6 +170,43 @@ NONCASH_ASSET_CODES = ("ppe", "intangible_assets", "investment_property", "long_
 # What a valuation journal may be balanced against without any cash: the revaluation surplus (OCI / reserves), a gain or loss in profit or
 # loss, and the deferred tax on the surplus. A journal that touches anything else (cash, payables, depreciation ...) is not read as a valuation.
 _NONCASH_COUNTERPARTS = ("oci_items", "other_reserves", "other_income", "other_expenses", "deferred_tax_liability", "deferred_tax_asset")
+
+
+def _is_valuation_journal(adj):
+    """True for a current-year journal that is a valuation (no cash): the app's REVAL journal, or one that moves a non-current asset line against ONLY
+    the revaluation surplus / OCI / reserves / a gain or loss in profit or loss / deferred tax."""
+    if is_prior_adjustment(adj):
+        return False
+    cats = {l.fs_category for l in adj.lines}
+    if adjustment_source(adj) == "REVAL":
+        return True
+    if not (cats & set(NONCASH_ASSET_CODES)) or not (cats - set(NONCASH_ASSET_CODES)) or (cats - set(NONCASH_ASSET_CODES)) - set(_NONCASH_COUNTERPARTS):
+        return False
+    return bool(cats & {"oci_items", "other_reserves", "other_income", "other_expenses"})
+
+
+def reserve_journal_not_cash(adjustments):
+    """The part of the journals posted to the reserve account that is NOT a cash movement of the year, so the Cash Flow Statement leaves it out of its
+    "movement in reserves" line: (a) a valuation journal's own reserve lines (their asset side is already taken out of investing); (b) the part of a
+    reserve line that is offset in the same journal by retained earnings (a transfer between reserves and retained earnings: no cash, and retained
+    earnings is not a cash flow line). Whatever remains of a reserve journal (a loan taken against the reserve, a finance cost credited to it) is a real
+    movement that the cash flow must show, or closing cash will not agree to the balance sheet. Amount in the reserve's own sign (credit positive)."""
+    out = 0.0
+    for adj in adjustments or []:
+        if is_prior_adjustment(adj):
+            continue
+        res = sum((l.credit or 0.0) - (l.debit or 0.0) for l in adj.lines if l.fs_category == "other_reserves")
+        if abs(res) < 1e-9:
+            continue
+        if _is_valuation_journal(adj):
+            out += res
+            continue
+        re_ = sum((l.credit or 0.0) - (l.debit or 0.0) for l in adj.lines if l.fs_category == "retained_earnings")
+        if res < 0 < re_:
+            out += -min(-res, re_)
+        elif re_ < 0 < res:
+            out += min(res, -re_)
+    return out
 
 
 def revaluation_noncash(adjustments):

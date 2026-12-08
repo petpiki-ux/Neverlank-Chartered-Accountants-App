@@ -190,6 +190,7 @@ with app.app_context():
     rs2 = n2["revaluation_note"]["reserve"] if n2 else {}
     check(rs2.get("other") and rs2["other"][0]["amount"] == -5000 and near(rs2["closing"], n["revaluation_note"]["reserve"]["closing"] - 5000, 1), "a journal posted to the reserve account appears in the reserve movement and lowers its closing balance by 5,000")
     check(near(st2["totals"]["other_reserves"]["current"], st["totals"]["other_reserves"]["current"] - 5000, 1), "and the statement of financial position's other reserves moves by the same 5,000")
+    check(near(rs2["closing"], st2["totals"]["other_reserves"]["current"], 3) and near(n["revaluation_note"]["reserve"]["closing"], st["totals"]["other_reserves"]["current"], 3), "the reserve movement table closes at Other reserves on the statement of financial position (with and without the journal)")
     # profit: revenue 1,100,000 - dep 22,000 + reversal 1,500 - deficit 6,000 - tax (-1,125)
     exp_profit = 1100000 - 22000 + 1500 - 6000 - (-1125)
     check(near(pl["profit_for_year"]["current"] if "profit_for_year" in pl else exp_profit, exp_profit, 2), "profit for the year %.2f" % exp_profit)

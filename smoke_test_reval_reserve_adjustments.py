@@ -42,5 +42,19 @@ w = f(rvn, [transfer], whole_numbers=True)["reserve"]
 check(w["opening"] == 100 and w["surplus"] == 1456348 and w["deferred_tax"] == -375000 and w["other"][0]["amount"] == -50000 and w["closing"] == 100 + 1456348 - 375000 - 50000,
       "in the whole-number statements every line is rounded and the closing balance is the sum of the printed lines")
 
+# the table is tied to the reserve the trial balance holds (Oakbrook: 913,537 held at the start of the year, not listed against any asset)
+tot = {"other_reserves": {"prior": 913537.0, "current": 913537.0 + 1456348.4 - 375000.2 - 141666.67 + 2797.22}}
+loanj = adj("AJ3", [("Revaluation Reserve", "other_reserves", 141666.67, 0), ("Nedbank Loan", "short_term_borrowings", 0, 141666.67)])
+fin_j = adj("AJ4", [("Finance costs", "finance_costs", 2797.22, 0), ("Revaluation Reserve", "other_reserves", 0, 2797.22)])
+r = f(rvn, [reval, loanj, fin_j], totals=tot)["reserve"]
+check(r["opening"] == 913537.0 and [round(o["amount"], 2) for o in r["other"]] == [-141666.67, 2797.22] and abs(r["closing"] - tot["other_reserves"]["current"]) < 0.01,
+      "opening is the trial balance's reserve, both Oakbrook journals are listed, and the closing balance equals Other reserves on the balance sheet")
+tot2 = {"other_reserves": {"prior": 100.0, "current": 100.0 + 1456348.4 - 375000.2 + 777.0}}
+r = f(rvn, [reval], totals=tot2)["reserve"]
+check(len(r["other"]) == 1 and r["other"][0]["label"].startswith("Other movement") and abs(r["other"][0]["amount"] - 777.0) < 0.01 and abs(r["closing"] - tot2["other_reserves"]["current"]) < 0.01,
+      "a movement the valuation and journals do not explain (in the trial balance itself) is shown, so the table still agrees to the balance sheet")
+w = f(rvn, [reval], whole_numbers=True, totals={"other_reserves": {"prior": 100.0, "current": 100.0 + 1456348.0 - 375000.0 + 1.0}})["reserve"]
+check(w["other"] == [], "a rounding difference of a unit or two is not shown as a movement")
+
 print("\nFAILED: %d" % len(fails) if fails else "\nALL PASSED")
 sys.exit(1 if fails else 0)

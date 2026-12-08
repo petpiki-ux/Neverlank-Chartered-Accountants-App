@@ -587,7 +587,7 @@ def build_notes(lines, totals, ppe_movement=None, ppe_policy_text=None, raw_tota
             note["movement"] = ppe_movement["by_class"]
             note["movement_total"] = reg_total
             if ppe_movement.get("revaluation_note"):
-                note["revaluation_note"] = reserve_movement_with_adjustments(ppe_movement["revaluation_note"], adjustments, whole_numbers=raw_totals is not None)
+                note["revaluation_note"] = reserve_movement_with_adjustments(ppe_movement["revaluation_note"], adjustments, whole_numbers=raw_totals is not None, totals=totals)
             note["total"] = {"current": reg_total["closing_nbv"], "prior": reg_total["opening_nbv"]}
             if ppe_policy_text:
                 note["policy"] = str(ppe_policy_text)
@@ -645,7 +645,7 @@ def _is_reval_reserve_line(category, name):
     return category == "other_reserves" or "revaluation reserve" in (name or "").casefold()
 
 
-def reserve_movement_with_adjustments(rvn, adjustments, whole_numbers=False):
+def reserve_movement_with_adjustments(rvn, adjustments, whole_numbers=False, totals=None):
     """The revaluation note's "Movement in the revaluation reserve" table, completed with every journal posted to the reserve account.
     The valuation alone gives opening + surplus - deferred tax; a journal the preparer posts to the reserve (a transfer to retained earnings, a
     correction, an amount posted by hand) is added as its own line so the closing balance agrees with Other reserves on the statement of financial
@@ -679,6 +679,15 @@ def reserve_movement_with_adjustments(rvn, adjustments, whole_numbers=False):
         for r in rows:
             r["amount"] = whole(r["amount"])
         rows = [r for r in rows if r["amount"] != 0]
+    if totals and totals.get("other_reserves"):
+        # The reserve the trial balance actually holds: it opens at last year's closing reserve (not only what the valuation lists as already held)
+        # and closes at the Other reserves figure on the statement of financial position. Whatever the valuation and the journals above do not
+        # explain is shown as the movement per the trial balance, so the table always agrees to the balance sheet.
+        opening = totals["other_reserves"]["prior"]
+        closing_sfp = totals["other_reserves"]["current"]
+        gap = closing_sfp - (opening + surplus + dt + sum(r["amount"] for r in rows))
+        if abs(gap) >= (3 if whole_numbers else 0.5):
+            rows.append({"label": "Other movement in the year per the trial balance", "amount": gap})
     res.update({"opening": opening, "surplus": surplus, "deferred_tax": dt, "other": rows,
                 "closing": opening + surplus + dt + sum(r["amount"] for r in rows)})
     out = dict(rvn)
@@ -814,7 +823,10 @@ def build_all_statements(lines, adjustments=None, reporting_framework="full_ifrs
     pl = build_income_statement(totals)
     equity = build_equity_statement(totals, pl)
     sfp = build_financial_position(totals, equity)
-    cf = build_cash_flow(totals, pl, method=cash_flow_method, noncash=revaluation_noncash(adjustments))
+    noncash = dict(revaluation_noncash(adjustments) or {})
+    res_excl = reserve_journal_not_cash(adjustments)
+    noncash["reserve_excluded"] = whole(res_excl) if whole_numbers else res_excl
+    cf = build_cash_flow(totals, pl, method=cash_flow_method, noncash=noncash)
     models = asset_measurement_models(adjustments, asset_models, ppe_movement, ppe_policy_text)
     if reporting_framework in ("full_ifrs", "ifrs_for_smes"):
         notes, note_number_by_category = build_notes(
