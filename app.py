@@ -1216,6 +1216,12 @@ def create_app():
             db.session.rollback()
         _migrate_screenings_to_client()
         _migrate_client_acceptance_decisions()
+        try:                                    # the firm's QPD Procedure Manual is filed in Policies and Procedures once
+            import firm_documents
+            firm_documents.file_bundled_policies()
+        except Exception as _exc:
+            db.session.rollback()
+            app.logger.warning("Could not file the QPD Procedure Manual: %s", _exc)
         # First-run convenience: seed an admin login + starter checklist
         # templates automatically so a freshly-installed copy works with zero
         # command-line steps.

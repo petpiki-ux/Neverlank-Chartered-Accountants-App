@@ -24,11 +24,13 @@ from extensions import db
 from models import visible_clients
 from models import (
     Client, QPDEstimate, QPDTrialBalanceLine, QPDAdjustmentLine, QPDMonthlyTurnover,
-    QPDInstalmentRate, QPDInstalmentRecord, FxRate, FxAverageRate, FX_AVERAGE_PERIODS, INCOME_TAX_ITEM_TYPES, INCOME_TAX_ITEM_TYPE_LABELS,
+    QPDInstalmentRate, QPDInstalmentRecord, QPDChecklistTick, FxRate, FxAverageRate, FX_AVERAGE_PERIODS, INCOME_TAX_ITEM_TYPES, INCOME_TAX_ITEM_TYPE_LABELS,
     COAMapping, StandardChartOfAccounts, PolicyDocument, user_has_permission,
 )
 import financials as fin
 import qpd_calc
+import qpd_checklist
+from timeutil import today_cat
 from engagements import _read_tb_upload_rows, _allowed_tb_file  # same flexible TB file reader an audit engagement's own TB import uses
 from standard_coa import coa_account_choices
 
@@ -193,8 +195,12 @@ def view_qpd(client_id):
 
     instalment_rates = QPDInstalmentRate.query.order_by(QPDInstalmentRate.order).all()
 
+    quarter = request.args.get("quarter", type=int)
+    if quarter not in qpd_checklist.QUARTERS:
+        quarter = qpd_checklist.current_quarter(tax_year, today_cat())
+
     return render_template(
-        "qpd/estimate.html", client=client, estimate=estimate, tax_year=tax_year, other_years=other_years,
+        "qpd/estimate.html", checklist=qpd_checklist.build(client_id, tax_year, quarter, current_user, today_cat()), client=client, estimate=estimate, tax_year=tax_year, other_years=other_years,
         annual_avg_rate=get_average_fx_rate(tax_year, "FY"),
         tb_suggestion=compute_tb_suggestion(estimate), vat_suggestion=compute_vat_suggestion(estimate),
         fs_category_choices=fin.category_choices(), coa_accounts=coa_account_choices(),
@@ -202,6 +208,26 @@ def view_qpd(client_id):
         instalment_rates=instalment_rates,
         can_manage=user_has_permission(current_user, "manage_qpd"),
     )
+
+
+# ---------- Processing checklist (one per client, tax year and quarter) ----------
+
+@qpd_bp.route("/<int:client_id>/qpd/<int:tax_year>/checklist/<int:quarter>", methods=["POST"])
+@login_required
+def save_checklist(client_id, tax_year, quarter):
+    _ensure_qpd_access()
+    client = Client.query.get_or_404(client_id)
+    if not client.qualifies_for_qpd or quarter not in qpd_checklist.QUARTERS:
+        abort(404)
+    changed, refused = qpd_checklist.save(client_id, tax_year, quarter, request.form, current_user)
+    db.session.commit()
+    for message in refused:
+        flash(message, "warning")
+    if changed:
+        flash(f"Checklist saved ({changed} step(s) updated).", "success")
+    elif not refused:
+        flash("Nothing changed on the checklist.", "info")
+    return redirect(url_for("qpd.view_qpd", client_id=client_id, tax_year=tax_year, quarter=quarter, _anchor="checklist"))
 
 
 # ---------- Trial Balance method ----------
@@ -1014,6 +1040,8 @@ def dashboard():
     tax_year = request.args.get("tax_year", type=int) or date.today().year
     qualifying_clients = [c for c in visible_clients(current_user) if c.qualifies_for_qpd]
     rows = []
+    quarter = qpd_checklist.current_quarter(tax_year, today_cat())
+    progress = qpd_checklist.progress_by_client([c.id for c in qualifying_clients], tax_year, quarter)
     for client in qualifying_clients:
         estimate = QPDEstimate.query.filter_by(client_id=client.id, tax_year=tax_year).first()
         instalments = estimate.instalments if estimate else []
@@ -1024,12 +1052,13 @@ def dashboard():
             "instalment_count": len(instalments),
             "unpaid_count": sum(1 for i in instalments if not i.is_paid),
             "next_due": next_due,
+            "checklist_done": progress.get(client.id, 0),
         })
     other_years = sorted(
         {e.tax_year for c in qualifying_clients for e in c.qpd_estimates if e.tax_year != tax_year},
         reverse=True,
     )
     return render_template(
-        "qpd/dashboard.html", rows=rows, tax_year=tax_year, other_years=other_years,
+        "qpd/dashboard.html", rows=rows, checklist_quarter=quarter, checklist_total=len(qpd_checklist.ITEMS), tax_year=tax_year, other_years=other_years,
         can_manage=user_has_permission(current_user, "manage_qpd"),
     )
