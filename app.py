@@ -295,6 +295,8 @@ def _add_missing_columns():
         # indicator.
         "user": [("last_seen_at", "DATETIME"), ("totp_secret", "VARCHAR(64)"), ("totp_enabled", "BOOLEAN DEFAULT 0"), ("totp_last_step", "BIGINT"), ("recovery_hashes", "TEXT")],
         "income_tax_computation": [("profit_before_tax_manual", "FLOAT")],
+        # d70: leave applications - existing leave records stay Approved
+        "leave_record": [("status", "VARCHAR(12) DEFAULT 'Approved' NOT NULL"), ("decided_by_id", "INTEGER"), ("decided_at", "DATETIME"), ("decision_note", "VARCHAR(255)")],
 
         # applies_to: 'current' (the year under audit) or 'prior' (a restatement of the comparative column); carry_to_current: a prior-year
         # adjustment also restates the current year's opening balances (see financials.apply_adjustments).

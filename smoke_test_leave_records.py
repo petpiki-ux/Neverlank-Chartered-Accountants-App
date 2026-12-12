@@ -70,9 +70,9 @@ def post(c, **kw):
 # the page
 r = A.get("/hr/leave")
 b = r.get_data(as_text=True)
-check(r.status_code == 200 and "Record leave" in b and "Tendai Moyo" in b and "Rudo Chari" in b, "reviewer sees the form with every staff member")
+check(r.status_code == 200 and "Record leave directly" in b and "Tendai Moyo" in b and "Rudo Chari" in b, "the Admin sees the management form with every staff member")
 r = T.get("/hr/leave"); b = r.get_data(as_text=True)
-check(r.status_code == 200 and "Record leave" in b and "Rudo Chari</option>" not in b and "Tendai Moyo</option>" in b, "staff sees the form with only themselves")
+check(r.status_code == 200 and "Apply for leave" in b and "Send for approval" in b and "Record leave directly" not in b, "staff sees Apply for leave, not the management entry form")
 check("No Payroll employee profile is linked" in NL.get("/hr/leave").get_data(as_text=True), "a user with no profile is told to get one linked")
 
 # reviewer records annual leave: days default to the working days
@@ -116,17 +116,21 @@ check(b"2 day(s) of Sick Leave recorded for Rudo Chari" in r.data and len(record
 with app.app_context():
     check(LeaveBalance.query.filter_by(employee_id=ids["er"], leave_type_id=sick).first() is None, "no balance row kept for a provision")
 
-# staff: own only
-r = post(T, employee_id=ids["r"], start_date="2026-12-14", end_date="2026-12-14", leave_type_id=sick)
-check(r.status_code == 403 or b"recorded for Rudo" not in r.data, "staff cannot record for someone else")
+# staff and supervisors cannot enter leave directly any more (they apply - see smoke_test_leave_applications.py)
 check(T.post("/hr/leave/record", data={"employee_id": ids["er"], "leave_type_id": sick, "start_date": "2026-12-14", "end_date": "2026-12-14"}).status_code == 403,
       "403 for staff entering someone else's leave")
-r = T.post("/hr/leave/record", data={"leave_type_id": sick, "start_date": "2026-12-14", "end_date": "2026-12-15"}, follow_redirects=True)
-check(b"2 day(s) of Sick Leave recorded for Tendai Moyo" in r.data, "staff records their own leave (employee defaults to themselves)")
-mine = [x for x in records() if x.recorded_by_id == ids["t"]]
-check(len(mine) == 1, "one record by the staff member")
-# staff cannot delete someone else's or a record a manager entered
+check(T.post("/hr/leave/record", data={"leave_type_id": sick, "start_date": "2026-12-14", "end_date": "2026-12-15"}).status_code == 403,
+      "403 for staff entering their own leave directly (they apply instead)")
+check(S.post("/hr/leave/record", data={"employee_id": ids["er"], "leave_type_id": sick, "start_date": "2026-12-14", "end_date": "2026-12-14"}).status_code == 403,
+      "403 for a supervisor entering leave directly")
+check(len(records()) == n + 1, "nothing was recorded")
+r = post(A, employee_id=ids["et"], leave_type_id=sick, start_date="2026-12-14", end_date="2026-12-15")
+check(b"2 day(s) of Sick Leave recorded for Tendai Moyo" in r.data, "the Admin records leave for a staff member")
+mine = [x for x in records() if x.employee_id == ids["et"] and x.leave_type_id == sick]
+check(len(mine) == 1 and mine[0].status == "Approved" and mine[0].decided_by_id == ids["adm"], "entered leave is approved at once")
+# staff cannot delete a record
 check(T.post(f"/hr/leave/records/{records()[0].id}/delete").status_code == 403, "staff cannot delete a record a manager entered")
+check(T.post(f"/hr/leave/records/{mine[0].id}/delete").status_code == 403, "staff cannot delete even their own record (they cancel it)")
 check(R.post(f"/hr/leave/records/{mine[0].id}/delete").status_code == 403, "another staff member cannot delete it")
 check(len([1 for x in records()]) == n + 2, "nothing was deleted")
 
@@ -148,16 +152,16 @@ check("on timesheet" in b, "leave captured on a timesheet appears in the history
 
 # deleting gives the days back (annual) and removes the record
 before = balance()
-r = S.post(f"/hr/leave/records/{records()[0].id}/delete", follow_redirects=True)
-check(b"5 day(s) of Annual/Vacation Leave removed" in r.data and balance() == (before[0] + 5, before[1] - 5), "supervisor deletes; 5 days go back to the balance")
+check(S.post(f"/hr/leave/records/{records()[0].id}/delete").status_code == 403, "a supervisor cannot delete either")
+r = A.post(f"/hr/leave/records/{records()[0].id}/delete", follow_redirects=True)
+check(b"5 day(s) of Annual/Vacation Leave removed" in r.data and balance() == (before[0] + 5, before[1] - 5), "the Admin deletes; 5 days go back to the balance")
 check(len(records()) == n + 1, "record gone")
 # deleting a sick record leaves balances alone
 sick_rec = [x for x in records() if x.reason == "Flu, certificate seen"][0]
 A.post(f"/hr/leave/records/{sick_rec.id}/delete")
 check(balance() == (before[0] + 5, before[1] - 5), "provision record deletion touches no balance")
-# staff deletes their own
-r = T.post(f"/hr/leave/records/{mine[0].id}/delete", follow_redirects=True)
-check(b"removed for Tendai Moyo" in r.data, "staff member deletes their own record")
+r = A.post(f"/hr/leave/records/{mine[0].id}/delete", follow_redirects=True)
+check(b"removed for Tendai Moyo" in r.data, "the Admin deletes another record")
 
 print("\nFAILED:" if fails else "\nALL PASSED", fails if fails else "")
 sys.exit(1 if fails else 0)

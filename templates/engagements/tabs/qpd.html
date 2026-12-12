@@ -12,6 +12,7 @@
       <div><label for="qpd_year">Tax year</label><input type="number" id="qpd_year" name="tax_year" value="{{ qpd_tax_year }}" style="width:100px;"></div>
       <div><button type="submit" class="btn small secondary" style="margin-bottom:14px;">Show</button></div>
       <div><a href="{{ url_for('qpd.view_qpd', client_id=engagement.client_id, tax_year=qpd_tax_year) }}" class="btn small secondary" style="margin-bottom:14px;">Open the full QPD page</a></div>
+      <div><a href="{{ url_for('qpd.procedure_manual') }}" class="btn small secondary" style="margin-bottom:14px;">QPD Procedure Manual</a></div>
     </form>
   </div>
 

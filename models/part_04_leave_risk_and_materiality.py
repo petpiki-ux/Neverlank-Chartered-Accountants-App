@@ -157,10 +157,17 @@ class LeaveRecord(db.Model):
     reason = db.Column(db.String(255))
     recorded_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # Approval workflow (d70): Pending (applied for, awaiting a Partner/Admin) -> Approved (counts as leave taken, days off the balance)
+    # or Declined / Cancelled (no effect on any balance). Records made before the workflow existed are Approved.
+    status = db.Column(db.String(12), default="Approved", nullable=False)
+    decided_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    decided_at = db.Column(db.DateTime)
+    decision_note = db.Column(db.String(255))
 
     employee = db.relationship("PayrollEmployee")
     leave_type = db.relationship("LeaveType")
     recorded_by = db.relationship("User", foreign_keys=[recorded_by_id])
+    decided_by = db.relationship("User", foreign_keys=[decided_by_id])
 
 
 class StaffAllocation(db.Model):

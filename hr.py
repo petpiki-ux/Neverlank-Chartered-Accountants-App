@@ -155,7 +155,7 @@ def reviewer_required(f):
 @hr_bp.route("/")
 @login_required
 def index():
-    return render_template("hr/index.html")
+    return render_template("hr/index.html", leave_pending=pending_leave_count())
 
 
 # ---------- Policies and Procedures ----------
@@ -755,67 +755,13 @@ def _to_float_or_none(value, default=None):
         return default
 
 
-@hr_bp.route("/leave")
-@login_required
-def list_leave_balances():
-    """Self-service: the current user's own leave balance(s), synced up to
-    date on every view (see leave_calc.sync_all_balances_for_employee) -
-    only for an ACCUMULATIVE leave type (Annual/Vacation Leave), the one
-    the firm actively tracks per employee. Supervisor/Partner/Admin also
-    see every internal employee's balances below, with a form to set/adjust
-    each one's brought-forward balance.
-
-    Sick/Special/Compassionate/Maternity leave are statutory PROVISIONS,
-    not a per-employee balance - leave_provisions lists their figures once
-    (not per employee) for reference; leave_calc.provision_leave_types()."""
-    my_employee = PayrollEmployee.query.filter_by(user_id=current_user.id, scope="internal").first()
-    my_balances = leave_calc.sync_all_balances_for_employee(my_employee) if my_employee else []
-    leave_provisions = leave_calc.provision_leave_types()
-
-    team_balances = None
-    if current_user.role in REVIEWER_ROLES:
-        employees = (
-            PayrollEmployee.query.filter_by(scope="internal", is_active=True)
-            .order_by(PayrollEmployee.full_name)
-            .all()
-        )
-        team_balances = [(emp, leave_calc.sync_all_balances_for_employee(emp)) for emp in employees]
-
-    # Recording leave: a reviewer picks any active staff member; everyone else records only their own.
-    can_manage = current_user.role in REVIEWER_ROLES
-    if can_manage:
-        record_employees = (PayrollEmployee.query.filter_by(scope="internal", is_active=True)
-                            .order_by(PayrollEmployee.full_name).all())
-    else:
-        record_employees = [my_employee] if my_employee else []
-    try:
-        year = int(request.args.get("year") or date.today().year)
-    except ValueError:
-        year = date.today().year
-    emp_filter = request.args.get("employee_id", "")
-    history = _leave_history(year, int(emp_filter) if emp_filter.isdigit() and can_manage else None,
-                             None if can_manage else (my_employee.id if my_employee else -1))
-
-    return render_template(
-        "hr/leave_balances.html",
-        my_employee=my_employee,
-        my_balances=my_balances,
-        leave_provisions=leave_provisions,
-        team_balances=team_balances,
-        can_manage=can_manage,
-        record_employees=record_employees,
-        record_leave_types=LeaveType.query.filter_by(is_active=True).order_by(LeaveType.order).all(),
-        history=history, year=year, emp_filter=emp_filter, today=date.today(),
-        current_employee_id=my_employee.id if my_employee else None,
-    )
-
-
 def _leave_history(year, employee_id=None, only_employee_id=None):
-    """Every leave day-range in `year`, newest first: leave recorded on the Leave page (LeaveRecord) and leave captured on a timesheet
-    (TimeEntry). Each row is a dict: kind ('record' | 'timesheet'), id, employee, type, start, end, days, reason, by, can_delete_id."""
+    """Every APPROVED leave day-range in `year`, newest first: leave recorded on the Leave page (LeaveRecord) and leave captured on a timesheet
+    (TimeEntry). Applications still awaiting a decision, declined and cancelled ones are not leave taken - see _leave_applications.
+    Each row is a dict: kind ('record' | 'timesheet'), id, employee, type, start, end, days, reason, by, recorded_by_id, approved_by."""
     lo, hi = date(year, 1, 1), date(year, 12, 31)
     rows = []
-    q = LeaveRecord.query.filter(LeaveRecord.start_date <= hi, LeaveRecord.end_date >= lo)
+    q = LeaveRecord.query.filter(LeaveRecord.start_date <= hi, LeaveRecord.end_date >= lo, LeaveRecord.status == "Approved")
     if employee_id:
         q = q.filter_by(employee_id=employee_id)
     if only_employee_id is not None:
@@ -823,7 +769,8 @@ def _leave_history(year, employee_id=None, only_employee_id=None):
     for r in q.all():
         rows.append({"kind": "record", "id": r.id, "employee": r.employee.full_name, "employee_id": r.employee_id,
                      "type": r.leave_type.name, "start": r.start_date, "end": r.end_date, "days": r.days, "reason": r.reason or "",
-                     "by": r.recorded_by.name if r.recorded_by else "", "recorded_by_id": r.recorded_by_id})
+                     "by": r.recorded_by.name if r.recorded_by else "", "recorded_by_id": r.recorded_by_id,
+                     "approved_by": r.decided_by.name if r.decided_by else ""})
     te = (TimeEntry.query.join(TimeSheet, TimeEntry.timesheet_id == TimeSheet.id)
           .filter(TimeEntry.leave_type_id.isnot(None), TimeEntry.work_date >= lo, TimeEntry.work_date <= hi))
     for e in te.all():
@@ -836,42 +783,105 @@ def _leave_history(year, employee_id=None, only_employee_id=None):
             continue
         rows.append({"kind": "timesheet", "id": e.id, "employee": emp.full_name, "employee_id": emp.id, "type": e.leave_type.name,
                      "start": e.work_date, "end": e.work_date, "days": e.leave_days or 0, "reason": "",
-                     "by": "Timesheet", "recorded_by_id": e.timesheet.user_id})
+                     "by": "Timesheet", "recorded_by_id": e.timesheet.user_id, "approved_by": ""})
     rows.sort(key=lambda r: (r["start"], r["employee"]), reverse=True)
     return rows
 
 
-@hr_bp.route("/leave/record", methods=["POST"])
-@login_required
-def record_leave():
-    """Enter leave days for a staff member: a reviewer (Supervisor/Partner/Admin) for anyone, anyone else for themselves only. Days default
-    to the working days (Mon-Fri) between the two dates and can be typed over (0.5 for a half day, or to leave out a public holiday)."""
-    back = redirect(url_for("hr.list_leave_balances"))
-    can_manage = current_user.role in REVIEWER_ROLES
-    mine = PayrollEmployee.query.filter_by(user_id=current_user.id, scope="internal").first()
-    emp_id = request.form.get("employee_id", "")
-    employee = PayrollEmployee.query.get(int(emp_id)) if emp_id.isdigit() else (None if can_manage else mine)
-    if employee is None or employee.scope != "internal" or not employee.is_active:
-        flash("Choose the staff member.", "danger")
-        return back
-    if not can_manage and (mine is None or employee.id != mine.id):
-        abort(403)
+# ---------- Leave applications and management approval (d70) ----------
+
+LEAVE_APPROVER_ROLES = ("partner", "admin")   # who may approve/decline applications and enter leave directly
+
+
+def _is_leave_approver(user=None):
+    return (user or current_user).role in LEAVE_APPROVER_ROLES
+
+
+def _my_employee(user=None):
+    return PayrollEmployee.query.filter_by(user_id=(user or current_user).id, scope="internal").first()
+
+
+def _leave_applications(approver, my_employee):
+    """What the Leave page lists under Applications: for an approver every application awaiting a decision (their own excluded unless they
+    are the Admin), and for everyone their own applications from the last 12 months, newest first."""
+    pending = []
+    if approver:
+        pending = (LeaveRecord.query.filter_by(status="Pending").order_by(LeaveRecord.start_date).all())
+    mine = []
+    if my_employee:
+        since = datetime.utcnow() - timedelta(days=366)
+        mine = (LeaveRecord.query.filter(LeaveRecord.employee_id == my_employee.id, LeaveRecord.created_at >= since)
+                .order_by(LeaveRecord.start_date.desc()).all())
+    return pending, mine
+
+
+def pending_leave_count(user=None):
+    """Applications waiting for this user to decide (0 for anyone who cannot approve) - for the HR page badge."""
+    user = user or current_user
+    if not getattr(user, "is_authenticated", False) or user.role not in LEAVE_APPROVER_ROLES:
+        return 0
+    emp = _my_employee(user)
+    q = LeaveRecord.query.filter_by(status="Pending")
+    if user.role != "admin" and emp:
+        q = q.filter(LeaveRecord.employee_id != emp.id)
+    return q.count()
+
+
+def _can_decide(rec):
+    """An approver decides on someone else's application; the Admin (Managing Partner, top of the chain) may also decide their own."""
+    if not _is_leave_approver():
+        return False
+    emp = _my_employee()
+    own = bool(emp and rec.employee_id == emp.id)
+    return (not own) or current_user.role == "admin"
+
+
+def _notify_leave(recipients, subject, body):
+    """Tell people about a leave step: an internal Message to each, and an email too when the mailer is set up and they have an address.
+    Never raises - a notification problem must not undo the decision."""
+    sent = set()
+    for user in recipients:
+        if not user or user.id in sent or user.id == current_user.id:
+            continue
+        sent.add(user.id)
+        try:
+            notify_task_assignment(current_user, user.id, subject, body)
+        except Exception:
+            pass
+        try:
+            import emailer
+            if emailer.is_configured() and emailer.valid_address(user.email):
+                emailer.send_email([user.email.strip()], subject, body)
+        except Exception:
+            pass
+
+
+def _leave_approvers(exclude_employee=None):
+    users = User.query.filter(User.role.in_(LEAVE_APPROVER_ROLES), User.is_active_flag.isnot(False)).all()
+    if exclude_employee is not None and exclude_employee.user_id:
+        users = [u for u in users if u.id != exclude_employee.user_id]
+    return users
+
+
+def _leave_describe(rec):
+    return (f"{rec.employee.full_name}: {rec.leave_type.name}, {rec.start_date.strftime('%d %b %Y')} to "
+            f"{rec.end_date.strftime('%d %b %Y')} ({rec.days:g} day(s))" + (f" - {rec.reason}" if rec.reason else ""))
+
+
+def _leave_form(employee, ignore_id=None):
+    """Read and check the leave form for `employee`. Returns (leave_type, start, end, days, error); error is a message or None."""
     leave_type = LeaveType.query.get(request.form.get("leave_type_id") or 0)
     if leave_type is None or not leave_type.is_active:
-        flash("Choose a leave type.", "danger")
-        return back
+        return None, None, None, None, "Choose a leave type."
     try:
         start = datetime.strptime(request.form.get("start_date", ""), "%Y-%m-%d").date()
         end = datetime.strptime(request.form.get("end_date") or request.form.get("start_date", ""), "%Y-%m-%d").date()
     except ValueError:
-        flash("Enter the first and last day of the leave.", "danger")
-        return back
+        return None, None, None, None, "Enter the first and last day of the leave."
     if end < start:
-        flash("The last day cannot be before the first day.", "danger")
-        return back
+        return None, None, None, None, "The last day cannot be before the first day."
     if (end - start).days > 365:
-        flash("A single leave record cannot run longer than a year - split it.", "danger")
-        return back
+        return None, None, None, None, "A single leave record cannot run longer than a year - split it."
     typed = (request.form.get("days") or "").strip()
     if typed:
         try:
@@ -881,28 +891,271 @@ def record_leave():
     else:
         days = float(leave_calc.weekdays_between(start, end))
     if days <= 0:
-        flash("The leave comes to no working days - check the dates, or type the number of days.", "danger")
-        return back
+        return None, None, None, None, "The leave comes to no working days - check the dates, or type the number of days."
     if days > (end - start).days + 1:
-        flash("The days are more than the dates cover.", "danger")
-        return back
-    clash = LeaveRecord.query.filter(LeaveRecord.employee_id == employee.id, LeaveRecord.start_date <= end,
-                                     LeaveRecord.end_date >= start).first()
+        return None, None, None, None, "The days are more than the dates cover."
+    clash = (LeaveRecord.query.filter(LeaveRecord.employee_id == employee.id, LeaveRecord.start_date <= end,
+                                      LeaveRecord.end_date >= start, LeaveRecord.status.in_(("Pending", "Approved")))
+             .filter(LeaveRecord.id != (ignore_id or 0)).first())
     if clash:
-        flash(f"{employee.full_name} already has leave recorded from {clash.start_date.strftime('%d %b %Y')} to "
-              f"{clash.end_date.strftime('%d %b %Y')}. Delete that record first if it was a mistake.", "danger")
+        what = "already has leave recorded" if clash.status == "Approved" else "already has a leave application awaiting approval"
+        return None, None, None, None, (f"{employee.full_name} {what} from {clash.start_date.strftime('%d %b %Y')} to "
+                                        f"{clash.end_date.strftime('%d %b %Y')}. Delete or cancel that one first if it was a mistake.")
+    return leave_type, start, end, days, None
+
+
+def _take_off_balance(rec):
+    if rec.leave_type.is_accumulative:
+        balance = leave_calc.get_or_create_balance(rec.employee, rec.leave_type)
+        balance.taken_days = round((balance.taken_days or 0.0) + rec.days, 2)
+        return balance
+    return None
+
+
+def _put_back_on_balance(rec):
+    if rec.leave_type.is_accumulative:
+        balance = LeaveBalance.query.filter_by(employee_id=rec.employee_id, leave_type_id=rec.leave_type_id).first()
+        if balance:
+            balance.taken_days = round(max(0.0, (balance.taken_days or 0.0) - rec.days), 2)
+
+
+@hr_bp.route("/leave")
+@login_required
+def list_leave_balances():
+    """Self-service: the current user's own leave balance(s), synced up to
+    date on every view (see leave_calc.sync_all_balances_for_employee) -
+    only for an ACCUMULATIVE leave type (Annual/Vacation Leave), the one
+    the firm actively tracks per employee. Supervisor/Partner/Admin also
+    see every internal employee's balances below, with a form to set/adjust
+    each one's brought-forward balance.
+
+    Sick/Special/Compassionate/Maternity leave are statutory PROVISIONS,
+    not a per-employee balance - leave_provisions lists their figures once
+    (not per employee) for reference; leave_calc.provision_leave_types().
+
+    Leave applications (d70): everyone applies for leave; a Partner or the Admin approves or declines. Approvers can also enter leave
+    directly for anyone (it is approved at once)."""
+    my_employee = _my_employee()
+    my_balances = leave_calc.sync_all_balances_for_employee(my_employee) if my_employee else []
+    leave_provisions = leave_calc.provision_leave_types()
+
+    team_balances = None
+    if current_user.role in REVIEWER_ROLES:
+        employees = (
+            PayrollEmployee.query.filter_by(scope="internal", is_active=True)
+            .order_by(PayrollEmployee.full_name)
+            .all()
+        )
+        team_balances = [(emp, leave_calc.sync_all_balances_for_employee(emp)) for emp in employees]
+
+    can_manage = current_user.role in REVIEWER_ROLES      # sees everyone's balances and history
+    approver = _is_leave_approver()
+    if approver:
+        record_employees = (PayrollEmployee.query.filter_by(scope="internal", is_active=True)
+                            .order_by(PayrollEmployee.full_name).all())
+    else:
+        record_employees = []
+    try:
+        year = int(request.args.get("year") or date.today().year)
+    except ValueError:
+        year = date.today().year
+    emp_filter = request.args.get("employee_id", "")
+    history = _leave_history(year, int(emp_filter) if emp_filter.isdigit() and can_manage else None,
+                             None if can_manage else (my_employee.id if my_employee else -1))
+    pending, mine = _leave_applications(approver, my_employee)
+    all_emps = (PayrollEmployee.query.filter_by(scope="internal", is_active=True).order_by(PayrollEmployee.full_name).all()
+                if can_manage else [])
+
+    return render_template(
+        "hr/leave_balances.html",
+        my_employee=my_employee,
+        my_balances=my_balances,
+        leave_provisions=leave_provisions,
+        team_balances=team_balances,
+        can_manage=can_manage, approver=approver,
+        record_employees=record_employees, filter_employees=all_emps,
+        record_leave_types=LeaveType.query.filter_by(is_active=True).order_by(LeaveType.order).all(),
+        history=history, year=year, emp_filter=emp_filter, today=date.today(),
+        current_employee_id=my_employee.id if my_employee else None,
+        pending_applications=pending, my_applications=mine,
+        can_decide=_can_decide_row,
+    )
+
+
+def _can_decide_row(rec):
+    return _can_decide(rec)
+
+
+@hr_bp.route("/leave/apply", methods=["POST"])
+@login_required
+def apply_leave():
+    """Apply for leave (for yourself). It waits for a Partner or the Admin to approve; nothing comes off the balance until it is approved.
+    Checked now the same way as when it is approved: dates, overlaps, minimum service and the available Annual leave balance (days already
+    awaiting approval count against it). The Admin's own application is approved at once - there is nobody above the Managing Partner."""
+    back = redirect(url_for("hr.list_leave_balances"))
+    employee = _my_employee()
+    if employee is None or not employee.is_active:
+        flash("No Payroll employee profile is linked to your login yet - ask an Admin/Partner to link one on Payroll > Employees.", "danger")
+        return back
+    leave_type, start, end, days, err = _leave_form(employee)
+    if err:
+        flash(err, "danger")
+        return back
+    waiting = 0.0
+    if leave_type.is_accumulative:
+        waiting = sum(r.days for r in LeaveRecord.query.filter_by(employee_id=employee.id, leave_type_id=leave_type.id, status="Pending").all())
+    problem = leave_calc.check_can_take(employee, leave_type, days + waiting, start)
+    if problem:
+        db.session.rollback()
+        if waiting:
+            problem += f" ({waiting:g} day(s) are already waiting for approval.)"
+        flash(problem, "danger")
+        return back
+    rec = LeaveRecord(employee_id=employee.id, leave_type_id=leave_type.id, start_date=start, end_date=end, days=days,
+                      reason=(request.form.get("reason") or "").strip()[:255], recorded_by_id=current_user.id, status="Pending")
+    db.session.add(rec)
+    db.session.flush()
+    if current_user.role == "admin":
+        rec.status, rec.decided_by_id, rec.decided_at = "Approved", current_user.id, datetime.utcnow()
+        rec.decision_note = "Managing Partner - approved on application"
+        balance = _take_off_balance(rec)
+        db.session.commit()
+        msg = f"{days:g} day(s) of {leave_type.name} recorded and approved."
+        if balance:
+            msg += f" {balance.current_balance:.2f} day(s) remain."
+        flash(msg, "success")
+        return back
+    approvers = _leave_approvers(exclude_employee=employee)
+    _notify_leave(approvers, f"Leave application: {employee.full_name}",
+                  f"{_leave_describe(rec)}\n\nPlease approve or decline it on HR & Administration > Leave.")
+    db.session.commit()
+    flash(f"Your application for {days:g} day(s) of {leave_type.name} has been sent for approval." +
+          ("" if approvers else " (No Partner or Admin is set up to approve it - ask the Admin.)"), "success")
+    return back
+
+
+@hr_bp.route("/leave/applications/<int:record_id>/approve", methods=["POST"])
+@login_required
+def approve_leave(record_id):
+    rec = LeaveRecord.query.get_or_404(record_id)
+    if not _can_decide(rec):
+        abort(403)
+    back = redirect(url_for("hr.list_leave_balances"))
+    if rec.status != "Pending":
+        flash("That application has already been dealt with.", "info")
+        return back
+    # Re-check at the moment of approval: the balance may have changed since the application was made.
+    clash = (LeaveRecord.query.filter(LeaveRecord.employee_id == rec.employee_id, LeaveRecord.id != rec.id, LeaveRecord.status == "Approved",
+                                      LeaveRecord.start_date <= rec.end_date, LeaveRecord.end_date >= rec.start_date).first())
+    if clash:
+        flash(f"{rec.employee.full_name} already has approved leave from {clash.start_date.strftime('%d %b %Y')} to "
+              f"{clash.end_date.strftime('%d %b %Y')} - decline this one or cancel that leave first.", "danger")
+        return back
+    problem = leave_calc.check_can_take(rec.employee, rec.leave_type, rec.days, rec.start_date)
+    if problem:
+        db.session.rollback()
+        flash(problem + " Decline the application, or set the opening balance first.", "danger")
+        return back
+    rec.status, rec.decided_by_id, rec.decided_at = "Approved", current_user.id, datetime.utcnow()
+    rec.decision_note = (request.form.get("decision_note") or "").strip()[:255] or None
+    balance = _take_off_balance(rec)
+    applicant = rec.employee.user
+    _notify_leave([applicant], "Leave approved",
+                  f"Your leave application has been approved by {current_user.name}.\n\n{_leave_describe(rec)}" +
+                  (f"\n\nNote: {rec.decision_note}" if rec.decision_note else ""))
+    db.session.commit()
+    msg = f"Approved: {rec.days:g} day(s) of {rec.leave_type.name} for {rec.employee.full_name}."
+    if balance:
+        msg += f" {balance.current_balance:.2f} day(s) remain."
+    flash(msg, "success")
+    return back
+
+
+@hr_bp.route("/leave/applications/<int:record_id>/decline", methods=["POST"])
+@login_required
+def decline_leave(record_id):
+    rec = LeaveRecord.query.get_or_404(record_id)
+    if not _can_decide(rec):
+        abort(403)
+    back = redirect(url_for("hr.list_leave_balances"))
+    if rec.status != "Pending":
+        flash("That application has already been dealt with.", "info")
+        return back
+    note = (request.form.get("decision_note") or "").strip()[:255]
+    if not note:
+        flash("Give a short reason when declining, so the staff member knows why.", "danger")
+        return back
+    rec.status, rec.decided_by_id, rec.decided_at, rec.decision_note = "Declined", current_user.id, datetime.utcnow(), note
+    _notify_leave([rec.employee.user], "Leave declined",
+                  f"Your leave application was declined by {current_user.name}.\n\n{_leave_describe(rec)}\n\nReason: {note}")
+    db.session.commit()
+    flash(f"Declined: {rec.employee.full_name}'s application.", "info")
+    return back
+
+
+@hr_bp.route("/leave/applications/<int:record_id>/cancel", methods=["POST"])
+@login_required
+def cancel_leave(record_id):
+    """The staff member withdraws their own application, or cancels their own approved leave that has not started yet (the days go back to
+    the balance). Leave already taken is not cancelled here - an approver deletes it if it was a mistake."""
+    rec = LeaveRecord.query.get_or_404(record_id)
+    mine = _my_employee()
+    if not (mine and rec.employee_id == mine.id):
+        abort(403)
+    back = redirect(url_for("hr.list_leave_balances"))
+    if rec.status == "Pending":
+        pass
+    elif rec.status == "Approved" and rec.start_date > date.today():
+        _put_back_on_balance(rec)
+    else:
+        flash("Only an application awaiting approval, or approved leave that has not started, can be cancelled.", "danger")
+        return back
+    was_approved = rec.status == "Approved"
+    rec.status, rec.decided_at = "Cancelled", datetime.utcnow()
+    if was_approved:
+        _notify_leave(_leave_approvers(exclude_employee=mine), f"Leave cancelled: {rec.employee.full_name}",
+                      f"{rec.employee.full_name} cancelled approved leave.\n\n{_leave_describe(rec)}")
+    db.session.commit()
+    flash("Your leave application was cancelled." if not was_approved else "Your approved leave was cancelled and the days put back.", "info")
+    return back
+
+
+@hr_bp.route("/leave/record", methods=["POST"])
+@login_required
+def record_leave():
+    """Enter leave days directly for a staff member - a Partner or the Admin only (it is approved at once, in effect their approval). Anyone
+    else applies for leave instead (apply_leave). A Partner cannot record their own leave here: it needs another approver, so they apply.
+    Days default to the working days (Mon-Fri) between the two dates and can be typed over (0.5 for a half day, or to leave out a holiday)."""
+    back = redirect(url_for("hr.list_leave_balances"))
+    if not _is_leave_approver():
+        abort(403)
+    emp_id = request.form.get("employee_id", "")
+    employee = PayrollEmployee.query.get(int(emp_id)) if emp_id.isdigit() else None
+    if employee is None or employee.scope != "internal" or not employee.is_active:
+        flash("Choose the staff member.", "danger")
+        return back
+    mine = _my_employee()
+    if current_user.role != "admin" and mine and employee.id == mine.id:
+        flash("Your own leave needs another Partner's or the Admin's approval - use Apply for leave.", "danger")
+        return back
+    leave_type, start, end, days, err = _leave_form(employee)
+    if err:
+        flash(err, "danger")
         return back
     problem = leave_calc.check_can_take(employee, leave_type, days, start)
     if problem:
         db.session.rollback()
         flash(problem, "danger")
         return back
-    db.session.add(LeaveRecord(employee_id=employee.id, leave_type_id=leave_type.id, start_date=start, end_date=end, days=days,
-                               reason=(request.form.get("reason") or "").strip()[:255], recorded_by_id=current_user.id))
+    rec = LeaveRecord(employee_id=employee.id, leave_type_id=leave_type.id, start_date=start, end_date=end, days=days,
+                      reason=(request.form.get("reason") or "").strip()[:255], recorded_by_id=current_user.id,
+                      status="Approved", decided_by_id=current_user.id, decided_at=datetime.utcnow(),
+                      decision_note="Entered by management")
+    db.session.add(rec)
+    db.session.flush()
     msg = f"{days:g} day(s) of {leave_type.name} recorded for {employee.full_name}."
-    if leave_type.is_accumulative:
-        balance = leave_calc.get_or_create_balance(employee, leave_type)
-        balance.taken_days = round((balance.taken_days or 0.0) + days, 2)
+    balance = _take_off_balance(rec)
+    if balance:
         msg += f" {balance.current_balance:.2f} day(s) remain."
     db.session.commit()
     flash(msg, "success")
@@ -912,16 +1165,13 @@ def record_leave():
 @hr_bp.route("/leave/records/<int:record_id>/delete", methods=["POST"])
 @login_required
 def delete_leave_record(record_id):
-    """Remove a leave record entered here (a mistake, or leave that was cancelled); the days go back to the balance they came from."""
+    """Remove a leave record entered here (a mistake, or leave that was cancelled) - a Partner or the Admin only; the days go back to the
+    balance they came from. (A staff member cancels their own with Cancel, see cancel_leave.)"""
     rec = LeaveRecord.query.get_or_404(record_id)
-    can_manage = current_user.role in REVIEWER_ROLES
-    mine = PayrollEmployee.query.filter_by(user_id=current_user.id, scope="internal").first()
-    if not can_manage and not (mine and rec.employee_id == mine.id and rec.recorded_by_id == current_user.id):
+    if not _is_leave_approver():
         abort(403)
-    if rec.leave_type.is_accumulative:
-        balance = LeaveBalance.query.filter_by(employee_id=rec.employee_id, leave_type_id=rec.leave_type_id).first()
-        if balance:
-            balance.taken_days = round(max(0.0, (balance.taken_days or 0.0) - rec.days), 2)
+    if rec.status == "Approved":
+        _put_back_on_balance(rec)
     name, days, kind = rec.employee.full_name, rec.days, rec.leave_type.name
     db.session.delete(rec)
     db.session.commit()

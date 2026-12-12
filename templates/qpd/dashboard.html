@@ -10,6 +10,7 @@
     </div>
   </div>
   <div>
+    <a href="{{ url_for('qpd.procedure_manual') }}" class="btn secondary">QPD Procedure Manual</a>
     {% if can_manage %}
     <a href="{{ url_for('qpd.instalment_rates') }}" class="btn secondary">QPD Instalment Structure</a>
     <a href="{{ url_for('qpd.fx_rates') }}" class="btn secondary">FX Rates (USD:ZWG)</a>

@@ -25,7 +25,7 @@ from models import visible_clients
 from models import (
     Client, QPDEstimate, QPDTrialBalanceLine, QPDAdjustmentLine, QPDMonthlyTurnover,
     QPDInstalmentRate, QPDInstalmentRecord, FxRate, FxAverageRate, FX_AVERAGE_PERIODS, INCOME_TAX_ITEM_TYPES, INCOME_TAX_ITEM_TYPE_LABELS,
-    COAMapping, StandardChartOfAccounts, user_has_permission,
+    COAMapping, StandardChartOfAccounts, PolicyDocument, user_has_permission,
 )
 import financials as fin
 import qpd_calc
@@ -161,6 +161,19 @@ def compute_vat_suggestion(estimate):
     result["annualized_turnover"] = annualized_turnover
     result["annualized_revenue"] = annualized_turnover  # turnover IS revenue for this method - same key name as compute_tb_suggestion so use_vat_estimate/use_tb_estimate can share one code path
     return result
+
+
+# ---------- The firm's QPD Procedure Manual (filed in Policies and Procedures) ----------
+
+@qpd_bp.route("/qpd-procedure-manual")
+@login_required
+def procedure_manual():
+    """Open the latest "QPD Procedure Manual" filed in the Firm Library, so staff reach the policy from any QPD page."""
+    policy = PolicyDocument.query.filter(PolicyDocument.title.ilike("%QPD Procedure Manual%")).order_by(PolicyDocument.updated_at.desc()).first()
+    if policy:
+        return redirect(url_for("hr.download_policy", policy_id=policy.id))
+    flash("The QPD Procedure Manual has not been filed yet. Add it here as a Firm Procedure.", "warning")
+    return redirect(url_for("hr.list_policies"))
 
 
 # ---------- Main estimator page ----------

@@ -12,6 +12,7 @@
   </div>
   <div>
     <a href="{{ url_for('qpd_dashboard.dashboard') }}" class="btn secondary">QPD Dashboard</a>
+    <a href="{{ url_for('qpd.procedure_manual') }}" class="btn secondary">QPD Procedure Manual</a>
     <a href="{{ url_for('clients.view_client', client_id=client.id) }}" class="btn secondary">Back to client</a>
     {% if can_manage %}
     <a href="{{ url_for('qpd.instalment_rates') }}" class="btn secondary">QPD instalment structure</a>
