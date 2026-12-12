@@ -643,6 +643,25 @@ class QPDTrialBalanceLine(db.Model):
         return f"<QPDTrialBalanceLine {self.account_name}>"
 
 
+class QPDChecklistTick(db.Model):
+    """One step of the QPD processing checklist (see qpd_checklist.py) for one client, tax year and quarter: whether it is done or
+    does not apply, who last set it and when. A step with no row has never been ticked. Clearing a tick keeps the row with a blank
+    state, so it still shows who cleared it last."""
+    __tablename__ = "qpd_checklist_tick"
+    __table_args__ = (db.UniqueConstraint("client_id", "tax_year", "quarter", "item_key", name="uq_qpd_checklist_tick"),)
+    id = db.Column(db.Integer, primary_key=True)
+    client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False)
+    tax_year = db.Column(db.Integer, nullable=False)
+    quarter = db.Column(db.Integer, nullable=False)  # 1-4
+    item_key = db.Column(db.String(40), nullable=False)
+    state = db.Column(db.String(10), nullable=False, default="")  # "done", "na" or "" (cleared)
+    updated_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    client = db.relationship("Client", backref=db.backref("qpd_checklist_ticks", lazy=True, cascade="all, delete-orphan"))
+    updated_by = db.relationship("User")
+
+
 class QPDAdjustmentLine(db.Model):
     """One add-back/deduction/capital-allowance line reconciling a
     QPDEstimate's annualized Trial Balance profit to estimated taxable

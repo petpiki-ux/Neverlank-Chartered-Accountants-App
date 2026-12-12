@@ -38,6 +38,8 @@
   {% endif %}
 </div>
 
+{% include "qpd/_checklist.html" %}
+
 <div class="card" style="max-width:640px;">
   <h2 style="margin-top:0;font-size:16px;">Current estimate <span class="badge status-{{ 'Finalized' if estimate.estimation_method != 'Manual' else 'Draft' }}">{{ estimate.estimation_method }}</span></h2>
   <p class="muted" style="font-size:12px;">

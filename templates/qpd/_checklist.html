@@ -1,0 +1,49 @@
+{# QPD processing checklist, included by qpd/estimate.html. `checklist` comes from qpd_checklist.build(). #}
+<div class="card" id="checklist" style="max-width:920px;">
+  <h2 style="margin-top:0;font-size:16px;">QPD processing checklist - {{ tax_year }}</h2>
+  <p style="display:flex;gap:6px;flex-wrap:wrap;">
+    {% for q in (1, 2, 3, 4) %}
+    <a href="{{ url_for('qpd.view_qpd', client_id=client.id, tax_year=tax_year, quarter=q, _anchor='checklist') }}" class="btn small {{ 'gold' if q == checklist.quarter else 'secondary' }}">QPD {{ q }}</a>
+    {% endfor %}
+  </p>
+  <p class="muted" style="font-size:12px;">
+    <strong>{{ checklist.done }} of {{ checklist.total }}</strong> steps done{% if checklist.overdue %}, <strong style="color:#b42318;">{{ checklist.overdue }} overdue</strong>{% endif %}.
+    ZIMRA return date: {{ checklist.return_date.strftime('%d %b %Y') }}. "Do by" is the firm's internal deadline (weekends moved to the Friday; check public holidays yourself).
+    See the <a href="{{ url_for('qpd.procedure_manual') }}">QPD Procedure Manual</a>.
+  </p>
+  <form method="post" action="{{ url_for('qpd.save_checklist', client_id=client.id, tax_year=tax_year, quarter=checklist.quarter) }}">
+    <table>
+      <thead><tr><th>Done</th><th>Step</th><th>Do by</th><th>Ticked by</th></tr></thead>
+      <tbody>
+        {% for row in checklist.rows %}
+        <tr>
+          <td style="white-space:nowrap;">
+            <input type="hidden" name="was_{{ row.key }}" value="{{ row.state }}">
+            <input type="checkbox" id="step_{{ row.key }}" name="state_{{ row.key }}" value="done" style="width:auto;margin:0;" {% if row.state == 'done' %}checked{% endif %} {% if not can_manage or row.locked %}disabled{% endif %}>
+            {% if (not can_manage or row.locked) and row.state %}<input type="hidden" name="state_{{ row.key }}" value="{{ row.state }}">{% endif %}
+            {% if row.na_allowed %}
+            <label style="display:inline;font-weight:normal;font-size:11px;margin-left:8px;"><input type="checkbox" name="state_{{ row.key }}" value="na" style="width:auto;margin:0;" {% if row.state == 'na' %}checked{% endif %} {% if not can_manage %}disabled{% endif %}> N/A</label>
+            {% endif %}
+          </td>
+          <td><label for="step_{{ row.key }}" style="display:inline;font-weight:normal;">{{ loop.index }}. {{ row.label }}</label>
+            {% if row.reviewer_only %}<div class="muted" style="font-size:10.5px;">Supervisor, Partner or Admin only</div>{% endif %}</td>
+          <td style="white-space:nowrap;{% if row.overdue %}color:#b42318;font-weight:bold;{% endif %}">{{ row.due.strftime('%d %b') }}{% if row.overdue %} (overdue){% endif %}</td>
+          <td class="muted" style="font-size:11px;">
+            {% if row.tick %}{% if not row.state %}Cleared by {% endif %}{{ row.tick.updated_by.name if row.tick.updated_by else '' }}, {{ (row.tick.updated_at|cat).strftime('%d %b %Y %H:%M') }}{% else %}-{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if can_manage %}<button type="submit" class="btn gold">Save checklist</button>{% endif %}
+  </form>
+</div>
+<script>
+  // "Done" and "N/A" are alternatives: ticking one clears the other.
+  document.querySelectorAll('#checklist input[type=checkbox]').forEach(function (box) {
+    box.addEventListener('change', function () {
+      if (!box.checked) return;
+      document.getElementsByName(box.name).forEach(function (other) { if (other !== box && other.type === 'checkbox') other.checked = false; });
+    });
+  });
+</script>
