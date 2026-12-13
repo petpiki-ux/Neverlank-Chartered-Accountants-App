@@ -839,7 +839,11 @@ def build_all_statements(lines, adjustments=None, reporting_framework="full_ifrs
         _attach_note_numbers(pl, sfp, cf, note_number_by_category)
     else:
         notes = []
-    return {"totals": totals, "pl": pl, "equity": equity, "sfp": sfp, "cf": cf, "notes": notes,
+    try:
+        cf_diagnosis = diagnose_cash_flow_variance(lines, adjustments, totals, equity, cf, whole_numbers=whole_numbers)
+    except Exception:
+        cf_diagnosis = None                      # the diagnosis is only a help; it must never stop the statements being built
+    return {"totals": totals, "pl": pl, "equity": equity, "sfp": sfp, "cf": cf, "cf_diagnosis": cf_diagnosis, "notes": notes,
             "asset_models": models, "extra_policies": extra_accounting_policies(lines, adjustments, models) if reporting_framework in ("full_ifrs", "ifrs_for_smes") else [], "whole_numbers": bool(whole_numbers), "rounding": rounding, "prior_restated": prior_year_adjustments(adjustments)}
 
 

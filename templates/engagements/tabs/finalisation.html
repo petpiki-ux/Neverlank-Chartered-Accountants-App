@@ -649,6 +649,25 @@
     <p class="muted" style="font-size:11.5px;{% if statements.cf.variance|abs > 0.01 %}color:#b02a2a;{% endif %}">
       {% if statements.cf.variance|abs > 0.01 %}This year: computed closing cash differs from the trial balance by {{ '%.0f'|format(statements.cf.variance) }} - likely additions/disposals not visible from net asset movements, or linked to the retained earnings continuity check above. Review and adjust.{% else %}This year ties out to the trial balance.{% endif %}
     </p>
+    {% set cfd = statements.cf_diagnosis %}
+    {% if cfd and cfd.findings %}
+    <div style="margin:6px 0 10px;padding:10px 12px;border:1px solid #d9c27a;border-left:4px solid #c9a227;border-radius:6px;background:#fffaf0;font-size:12px;">
+      <strong>Where the {{ '{:,.0f}'.format(cfd.variance|abs) }} may come from</strong>
+      <span class="muted"> (the app looked at the trial balance, the journals and the retained earnings check)</span>
+      <ol style="margin:6px 0 0 18px;padding:0;">
+        {% for f in cfd.findings %}
+        <li style="margin-bottom:6px;">
+          <strong>{{ f.title }}</strong>{% if f.match %} <span style="background:#1b5e20;color:#fff;border-radius:3px;padding:0 5px;font-size:10.5px;">matches the difference exactly</span>{% endif %}
+          <div class="muted">{{ f.detail }}</div>
+        </li>
+        {% endfor %}
+      </ol>
+      {% if cfd.explained_by_retained_earnings %}<div class="muted" style="margin-top:4px;">The retained earnings opening gap accounts for the whole difference: once it is fixed the cash flow should tie out.</div>
+      {% elif cfd.retained_earnings_gap is not none and cfd.residual|abs > cfd.tolerance %}<div class="muted" style="margin-top:4px;">After the retained earnings gap, {{ '{:,.0f}'.format(cfd.residual|abs) }} of the difference is still unexplained.</div>{% endif %}
+    </div>
+    {% elif cfd %}
+    <div class="muted" style="margin:6px 0 10px;font-size:12px;">The app could not trace this difference to a trial balance imbalance, an unmapped line, an out-of-balance journal or a retained earnings gap. Check that every cash movement (additions, disposals, loans, dividends) is in the trial balance, or add the missing item as an extra cash flow line above.</div>
+    {% endif %}
     {% if not cfp.empty %}<p class="muted" style="font-size:11.5px;{% if cfp.variance|abs > 0.01 %}color:#b02a2a;{% endif %}">Prior year: {% if cfp.variance|abs > 0.01 %}computed closing cash differs from the prior-year cash in the trial balance by {{ '%.0f'|format(cfp.variance) }} - check the figures typed above.{% else %}ties out to the trial balance.{% endif %}</p>
     {% else %}<p class="muted" style="font-size:11.5px;">Prior year: not entered yet - the Word pack keeps a single column until you save prior-year figures.</p>{% endif %}
   </div>

@@ -161,6 +161,103 @@ def build_cash_flow(totals, pl, method="indirect", noncash=None):
     }
 
 
+def diagnose_cash_flow_variance(lines, adjustments, totals, equity, cf, whole_numbers=False):
+    """Why does the computed closing cash differ from the trial balance's cash? None when it does not (within a cent, or within a unit in whole
+    numbers). Otherwise {"variance", "tolerance", "residual", "findings": [...]}, each finding {"title", "detail", "amount", "match"}; "match" is
+    True when that finding alone accounts for the whole difference. Findings that match come first.
+
+    The working: when every trial balance line is mapped and both years' trial balances balance, the difference between the computed and the actual
+    closing cash is EXACTLY the retained earnings continuity gap (this year's opening retained earnings less last year's closing retained earnings,
+    opening + profit - dividends), so that is checked first and the rest of the difference (`residual`) is looked for in: a trial balance (either
+    year) that does not balance, lines not mapped to any statement category, journals that do not balance, prior-year journals restating the
+    comparatives only, and any single account or journal line equal to the difference (or to half of it: an amount on the wrong side)."""
+    variance = float((cf or {}).get("variance") or 0.0)
+    tol = 1.5 if whole_numbers else 0.015
+    if abs(variance) <= (1.0 if whole_numbers else 0.01):
+        return None
+    adjustments = list(adjustments or [])
+    target = abs(variance)
+    findings = []
+
+    def fmt(x):
+        return f"{abs(x):,.2f}" if not whole_numbers else f"{abs(x):,.0f}"
+
+    def add(title, detail, amount, match=None):
+        findings.append({"title": title, "detail": detail, "amount": amount,
+                         "match": bool(abs(abs(amount) - target) <= tol) if match is None else match})
+
+    re_row = next((r for r in (equity or {}).get("rows", []) if r.get("label") == "Retained earnings"), None)
+    gap = float(re_row.get("opening_variance") or 0.0) if re_row else 0.0
+    if re_row and abs(gap) > tol:
+        add("Retained earnings brought forward does not agree to last year's closing retained earnings",
+            f"This year's opening retained earnings are {re_row['opening']:,.0f}; last year's closing (its opening + profit - dividends) is {re_row['opening_check']:,.0f}. "
+            f"They differ by {fmt(gap)}. The cash flow starts from last year's cash and this year's profit, so a gap in the retained earnings opening shows up as exactly this "
+            "difference in closing cash. Check last year's trial balance column (profit and dividends), the retained earnings line in this year's trial balance, and any "
+            "prior-year journal.", gap)
+    residual = variance - gap if re_row else variance
+
+    def net(line, period):
+        d = (getattr(line, period + "_debit", 0.0) or 0.0)
+        c = (getattr(line, period + "_credit", 0.0) or 0.0)
+        return d - c
+
+    for period, label in (("current", "this year's"), ("prior", "last year's")):
+        diff = sum(net(l, period) for l in lines)
+        if abs(diff) > tol:
+            add(f"{label.capitalize()} trial balance does not balance",
+                (f"{label.capitalize()} column: debits exceed credits by {fmt(diff)}" if diff > 0 else f"{label.capitalize()} column: credits exceed debits by {fmt(diff)}")
+                + ". The statements cannot tie to the cash while the trial balance itself is out; correct or re-import it first.", diff)
+
+    unmapped = [l for l in lines if (getattr(l, "fs_category", None) or "") not in CATEGORY_BY_CODE or CATEGORY_BY_CODE[l.fs_category]["normal"] is None]
+    um = [(l, net(l, "current"), net(l, "prior")) for l in unmapped if abs(net(l, "current")) > tol or abs(net(l, "prior")) > tol]
+    if um:
+        cur_sum, pri_sum = sum(x[1] for x in um), sum(x[2] for x in um)
+        names = ", ".join(f"{(l.account_name or '?').strip()} ({c:,.0f} / {p:,.0f})" for l, c, p in um[:5]) + (" ..." if len(um) > 5 else "")
+        add("Trial balance lines that are not mapped to a statement line (or are marked excluded)",
+            f"{len(um)} line(s) carry a balance but are in no statement category, so they reach neither the statements nor the cash flow: {names} (this year / last year, debit less credit). "
+            "Map them on the Trial Balance tab.", cur_sum - pri_sum,
+            match=abs(abs(cur_sum - pri_sum) - target) <= tol or abs(abs(cur_sum) - target) <= tol or abs(abs(pri_sum) - target) <= tol)
+
+    for adj in adjustments:
+        d = sum((l.debit or 0.0) for l in adj.lines) - sum((l.credit or 0.0) for l in adj.lines)
+        if abs(d) > tol:
+            add(f"Journal {getattr(adj, 'reference', None) or '(no reference)'} does not balance",
+                f"Debits {'exceed' if d > 0 else 'are less than'} credits by {fmt(d)}. An out-of-balance journal moves the statements and the cash by the unbalanced part; "
+                "add the missing line (the amount is filled in on the journal).", d)
+
+    for adj in adjustments:
+        if is_prior_adjustment(adj) and getattr(adj, "carry_to_current", True) is False:
+            pl_effect = sum((l.credit or 0.0) - (l.debit or 0.0) for l in adj.lines
+                            if CATEGORY_BY_CODE.get(l.fs_category, {}).get("statement") not in ("SFP", None))
+            if abs(pl_effect) > tol:
+                add(f"Prior-year journal {getattr(adj, 'reference', None) or '(no reference)'} restates the comparatives only",
+                    f"It changes last year's profit by {fmt(pl_effect)} but not this year's opening retained earnings, which opens a retained earnings gap of the same size. "
+                    "If the correction is not already in this year's trial balance, set it to also restate this year's opening balances.", pl_effect)
+
+    hits = []
+    for l in lines:
+        for period in ("current", "prior"):
+            x = net(l, period)
+            if abs(x) <= tol:
+                continue
+            if abs(abs(x) - target) <= tol:
+                hits.append((f"{(l.account_name or '?').strip()}", period, x, "equal to the difference"))
+            elif abs(abs(x) * 2 - target) <= tol or abs(abs(x) - target * 2) <= tol * 2:
+                hits.append((f"{(l.account_name or '?').strip()}", period, x, "half / double the difference (an amount on the wrong side, or entered twice)"))
+    for adj in adjustments:
+        for l in adj.lines:
+            x = (l.debit or 0.0) - (l.credit or 0.0)
+            if abs(x) > tol and abs(abs(x) - target) <= tol:
+                hits.append((f"{getattr(adj, 'reference', None) or 'journal'}: {(l.account_name or '?').strip()}", "journal", x, "equal to the difference"))
+    for name, period, x, why in hits[:6]:
+        where = {"current": "this year's trial balance", "prior": "last year's trial balance", "journal": "a journal line"}[period]
+        add(f"{name}", f"The amount {fmt(x)} in {where} is {why}.", x, match=False)
+
+    findings.sort(key=lambda f: (not f["match"], -abs(f["amount"])))
+    return {"variance": variance, "tolerance": tol, "retained_earnings_gap": gap if re_row else None, "residual": residual,
+            "explained_by_retained_earnings": bool(re_row and abs(residual) <= tol), "findings": findings}
+
+
 def adjustment_source(adj):
     """The source code of a journal made by the app ('REVAL', 'PPE-REG', 'DT-CUR' ...), else its reference, upper case."""
     return ((getattr(adj, "source_key", None) or getattr(adj, "reference", None) or "")).strip().upper()
