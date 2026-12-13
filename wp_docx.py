@@ -158,6 +158,15 @@ class _Styles:
             d.update(ppr_props(s.find(qn("w:pPr"))))
         return d
 
+    def numpr(self, style_id):
+        """(numId, ilvl) a paragraph style carries, or None."""
+        out = None
+        for s in self.chain(style_id):
+            n = _numpr(s.find(qn("w:pPr")))
+            if n is not None:
+                out = n
+        return out
+
     def borders(self, style_id):
         d = {}
         for s in self.chain(style_id):
@@ -246,8 +255,12 @@ def ppr_props(ppr):
     pb = ppr.find(qn("w:pBdr"))
     if pb is not None:
         d["borders"] = border_props(pb)
-    if ppr.find(qn("w:numPr")) is not None:
-        d["list"] = True
+    npr = ppr.find(qn("w:numPr"))
+    if npr is not None:
+        nid = npr.find(qn("w:numId"))
+        d["list"] = not (nid is not None and nid.get(qn("w:val")) == "0")
+    if ppr.find(qn("w:pageBreakBefore")) is not None and _val(ppr.find(qn("w:pageBreakBefore"))):
+        d["pb"] = True
     return d
 
 
@@ -303,12 +316,159 @@ def _css_run(props):
 
 
 # ------------------------------------------------------------------ rendering
+def _numpr(ppr):
+    """(numId, ilvl or None) from a w:pPr, or None when it has no numbering."""
+    if ppr is None:
+        return None
+    n = ppr.find(qn("w:numPr"))
+    if n is None:
+        return None
+    i, d = n.find(qn("w:ilvl")), n.find(qn("w:numId"))
+    lvl = None
+    if i is not None and (i.get(qn("w:val")) or "").isdigit():
+        lvl = int(i.get(qn("w:val")))
+    return (d.get(qn("w:val")) if d is not None else None, lvl)
+
+
+def _numbering_root(doc):
+    try:
+        from docx.opc.constants import RELATIONSHIP_TYPE as RT
+        return doc.part.part_related_by(RT.NUMBERING).element
+    except Exception:
+        return None
+
+
+_ROMAN = [(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")]
+
+
+def _fmt_number(n, fmt):
+    if fmt == "none":
+        return ""
+    if fmt == "decimalZero":
+        return "%02d" % n
+    if fmt in ("lowerLetter", "upperLetter"):
+        out, m = "", max(n, 1)
+        while m > 0:
+            m, r = divmod(m - 1, 26)
+            out = chr(97 + r) + out
+        return out.upper() if fmt == "upperLetter" else out
+    if fmt in ("lowerRoman", "upperRoman"):
+        out, m = "", max(n, 1)
+        for v, sym in _ROMAN:
+            while m >= v:
+                out += sym
+                m -= v
+        return out.upper() if fmt == "upperRoman" else out
+    return str(n)
+
+
+class _Numbering:
+    """Bullets and numbers as Word defines them (numbering.xml): the text in front of each list paragraph, and its indent. Labels are
+    counted in reading order, so every paragraph must be passed through label() exactly once and in document order."""
+
+    def __init__(self, doc):
+        self.abs, self.nums, self.counters, self.started = {}, {}, {}, set()
+        root = _numbering_root(doc)
+        if root is None:
+            return
+        for an in root.findall(qn("w:abstractNum")):
+            levels = {}
+            for lv in an.findall(qn("w:lvl")):
+                try:
+                    il = int(lv.get(qn("w:ilvl")) or 0)
+                except ValueError:
+                    continue
+                fmt = lv.find(qn("w:numFmt"))
+                txt = lv.find(qn("w:lvlText"))
+                st = lv.find(qn("w:start"))
+                ind = lv.find(qn("w:pPr") + "/" + qn("w:ind"))
+                left = hang = 0.0
+                if ind is not None:
+                    try:
+                        left = int(ind.get(qn("w:left")) or ind.get(qn("w:start")) or 0) * _PX_PER_TWIP
+                        hang = int(ind.get(qn("w:hanging")) or 0) * _PX_PER_TWIP
+                    except ValueError:
+                        pass
+                try:
+                    start = int(st.get(qn("w:val"))) if st is not None else 1
+                except (TypeError, ValueError):
+                    start = 1
+                levels[il] = {"fmt": fmt.get(qn("w:val")) if fmt is not None else "decimal", "text": txt.get(qn("w:val")) if txt is not None else "%1.",
+                              "start": start, "left": left, "hanging": hang}
+            self.abs[an.get(qn("w:abstractNumId"))] = levels
+        for n in root.findall(qn("w:num")):
+            a = n.find(qn("w:abstractNumId"))
+            ov = {}
+            for o in n.findall(qn("w:lvlOverride")):
+                so = o.find(qn("w:startOverride"))
+                if so is not None:
+                    try:
+                        ov[int(o.get(qn("w:ilvl")) or 0)] = int(so.get(qn("w:val")))
+                    except (TypeError, ValueError):
+                        pass
+            self.nums[n.get(qn("w:numId"))] = (a.get(qn("w:val")) if a is not None else None, ov)
+
+    def level(self, num_id, ilvl):
+        ab = self.nums.get(num_id)
+        if not ab or ab[0] not in self.abs:
+            return None
+        return self.abs[ab[0]].get(ilvl)
+
+    def label(self, num_id, ilvl):
+        lv = self.level(num_id, ilvl)
+        if lv is None:
+            return None
+        abs_id, ov = self.nums[num_id]
+        c = self.counters.setdefault(abs_id, [None] * 9)
+        if num_id not in self.started:
+            self.started.add(num_id)
+            for k, v in ov.items():
+                if 0 <= k < 9:
+                    c[k] = v - 1
+                    for j in range(k + 1, 9):
+                        c[j] = None
+        if lv["fmt"] == "bullet":
+            txt = lv["text"] or "\u2022"
+            return "".join("\u2022" if 0xF000 <= ord(ch) <= 0xF0FF else ch for ch in txt)
+        c[ilvl] = (c[ilvl] if c[ilvl] is not None else lv["start"] - 1) + 1
+        for j in range(ilvl + 1, 9):
+            c[j] = None
+
+        def one(m):
+            k = int(m.group(1)) - 1
+            if not 0 <= k < 9:
+                return ""
+            lk = self.abs[abs_id].get(k) or lv
+            val = c[k] if c[k] is not None else lk["start"]
+            return _fmt_number(val, lk["fmt"])
+        return re.sub(r"%(\d)", one, lv["text"] or "%1.")
+
+
 class _Ctx:
     def __init__(self, doc):
         self.doc = doc
         self.styles = _Styles(doc)
+        self.num = _Numbering(doc)
+        self.in_hf = False
         self.images = {}
         self.read_only_count = 0
+
+    def para_style_id(self, p):
+        ppr = p.find(qn("w:pPr"))
+        sid = None
+        if ppr is not None and ppr.find(qn("w:pStyle")) is not None:
+            sid = ppr.find(qn("w:pStyle")).get(qn("w:val"))
+        return sid or self.styles.default_para_style
+
+    def para_list(self, p):
+        """(numId, ilvl) when the paragraph is a list item (numbering of its own or from its style), else None."""
+        direct = _numpr(p.find(qn("w:pPr")))
+        st = self.styles.numpr(self.para_style_id(p))
+        num_id = direct[0] if direct and direct[0] is not None else (st[0] if st else None)
+        if num_id in (None, "0"):
+            return None
+        ilvl = direct[1] if direct and direct[1] is not None else (st[1] if st and st[1] is not None else 0)
+        return num_id, ilvl
 
     def image_uri(self, rid, part=None):
         part = part or self.doc.part
@@ -369,6 +529,19 @@ def _para_html(ctx, p, path, in_table=False, part=None):
     pp = dict(ctx.styles.default_ppr)
     pp.update(ctx.styles.ppr(style_id))
     pp.update(ppr_props(ppr_el))
+    label = None
+    nl = None if ctx.in_hf else ctx.para_list(p)
+    if nl:
+        lv = ctx.num.level(*nl)
+        if lv is not None:
+            label = ctx.num.label(*nl)
+            direct = ppr_props(ppr_el)
+            pp["ind_left"] = direct.get("ind_left", lv["left"])
+            pp["ind_hanging"] = direct.get("ind_hanging", lv["hanging"])
+            pp.pop("ind_first", None)
+            pp["list"] = True
+    if pp.get("list") and label is None and not ctx.in_hf:
+        label = "\u2022"
     base = dict(ctx.styles.default_rpr)
     base.update(ctx.styles.rpr(style_id))
     css = []
@@ -396,7 +569,13 @@ def _para_html(ctx, p, path, in_table=False, part=None):
         css.append("color:" + base["color"])
     runs = para_runs(p)
     inner = "".join(_run_html(ctx, p, r, i, base, part) for i, r in enumerate(runs))
-    marker = ' data-list="1"' if pp.get("list") else ""
+    marker = ""
+    if label is not None:
+        marker += f' data-list="1" data-label="{html.escape(label, quote=True)}"'
+        css.append("--lab:%.0fpx" % max((pp.get("ind_left") or 0) - (pp.get("ind_hanging") or 0), 0))
+    if pp.get("pb"):
+        marker += ' data-pb="1"'
+    marker += f' data-style="{html.escape(style_id or "", quote=True)}"'
     has_pic = any(r.find(".//{http://schemas.openxmlformats.org/drawingml/2006/main}blip") is not None for r in runs)
     editable = "false" if (has_pic and not para_text(p).strip()) else "true"
     placeholder = "" if inner.replace("<span", "").strip() and para_text(p) else " empty"
@@ -510,6 +689,7 @@ def _table_html(ctx, tbl, path, part=None):
 def _header_footer_html(ctx, container):
     """Text/pictures of a header or footer, shown read-only (they repeat on every page of the downloaded file)."""
     parts = []
+    ctx.in_hf = True
     try:
         for blk in _blocks(container._element):
             if blk.tag == qn("w:p"):
@@ -521,6 +701,8 @@ def _header_footer_html(ctx, container):
                     parts.append(html_p)
     except Exception:
         return ""
+    finally:
+        ctx.in_hf = False
     return "".join(parts)
 
 
@@ -550,56 +732,121 @@ def render_page(doc):
 
 
 # ------------------------------------------------------------------ editing
-def _segments_to_runs(p, segments):
-    """Rewrites an edited paragraph from formatted pieces [{t, b, i, u, c, s}] - used when the typed text no longer lines up with the
-    original runs (bold applied, text pasted over several runs ...)."""
+_RPR_ORDER = ["rStyle", "rFonts", "b", "bCs", "i", "iCs", "caps", "smallCaps", "strike", "dstrike", "outline", "shadow", "emboss", "imprint", "noProof",
+              "snapToGrid", "vanish", "webHidden", "color", "spacing", "w", "kern", "position", "sz", "szCs", "highlight", "u", "effect", "bdr", "shd",
+              "fitText", "vertAlign", "rtl", "cs", "em", "lang", "eastAsianLayout", "specVanish", "oMath"]
+_PPR_ORDER = ["pStyle", "keepNext", "keepLines", "pageBreakBefore", "framePr", "widowControl", "numPr", "suppressLineNumbers", "pBdr", "shd", "tabs",
+              "suppressAutoHyphens", "kinsoku", "wordWrap", "overflowPunct", "topLinePunct", "autoSpaceDE", "autoSpaceDN", "bidi", "adjustRightInd",
+              "snapToGrid", "spacing", "ind", "contextualSpacing", "mirrorIndents", "suppressOverlap", "jc", "textDirection", "textAlignment",
+              "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange"]
+_HIGHLIGHT_BY_HEX = {v.lstrip("#").upper(): k for k, v in _HIGHLIGHT.items()}
+_HEX6 = re.compile(r"[0-9a-fA-F]{6}")
+
+
+def _sort_children(el, order):
+    """Word is strict about the order of the children of rPr / pPr, so they are always put back in schema order."""
+    idx = {qn("w:" + t): i for i, t in enumerate(order)}
+    kids = list(el)
+    srt = sorted(kids, key=lambda c: idx.get(c.tag, len(order)))
+    if kids != srt:
+        for c in kids:
+            el.remove(c)
+        for c in srt:
+            el.append(c)
+
+
+def _seg_rpr(template, seg):
+    """The w:rPr for one formatted piece {t, b, i, u, k, v, c, s, f, h} - the paragraph's first run is the starting point."""
+    from docx.oxml import OxmlElement
+    rpr = copy.deepcopy(template) if template is not None else OxmlElement("w:rPr")
+    if set(seg) <= {"t"}:                       # plain text only (assistant inserts): keep the look of the paragraph as it is
+        return rpr
+    for tag in ("w:b", "w:bCs", "w:i", "w:iCs", "w:u", "w:color", "w:sz", "w:szCs", "w:strike", "w:highlight", "w:shd", "w:vertAlign"):
+        for x in rpr.findall(qn(tag)):
+            rpr.remove(x)
+    font = seg.get("f")
+    if font and re.fullmatch(r"[A-Za-z0-9 _.\-&()]{1,60}", str(font)):
+        for x in rpr.findall(qn("w:rFonts")):
+            rpr.remove(x)
+        rf = OxmlElement("w:rFonts")
+        for a in ("ascii", "hAnsi", "cs"):
+            rf.set(qn("w:" + a), font)
+        rpr.append(rf)
+    if seg.get("b"):
+        rpr.append(OxmlElement("w:b"))
+    if seg.get("i"):
+        rpr.append(OxmlElement("w:i"))
+    if seg.get("k"):
+        rpr.append(OxmlElement("w:strike"))
+    if seg.get("u"):
+        u = OxmlElement("w:u")
+        u.set(qn("w:val"), "single")
+        rpr.append(u)
+    if seg.get("c") and _HEX6.fullmatch(str(seg["c"])):
+        c = OxmlElement("w:color")
+        c.set(qn("w:val"), seg["c"].upper())
+        rpr.append(c)
+    if seg.get("s"):
+        try:
+            half = str(int(round(float(seg["s"]) * 2)))
+            for tag in ("w:sz", "w:szCs"):
+                sz = OxmlElement(tag)
+                sz.set(qn("w:val"), half)
+                rpr.append(sz)
+        except (TypeError, ValueError):
+            pass
+    if seg.get("h") and _HEX6.fullmatch(str(seg["h"])):
+        hx = seg["h"].upper()
+        if hx in _HIGHLIGHT_BY_HEX:
+            h = OxmlElement("w:highlight")
+            h.set(qn("w:val"), _HIGHLIGHT_BY_HEX[hx])
+            rpr.append(h)
+        else:
+            sh = OxmlElement("w:shd")
+            sh.set(qn("w:val"), "clear")
+            sh.set(qn("w:color"), "auto")
+            sh.set(qn("w:fill"), hx)
+            rpr.append(sh)
+    if seg.get("v") in ("super", "sub"):
+        va = OxmlElement("w:vertAlign")
+        va.set(qn("w:val"), "superscript" if seg["v"] == "super" else "subscript")
+        rpr.append(va)
+    _sort_children(rpr, _RPR_ORDER)
+    return rpr
+
+
+def _segments_to_runs(p, segments, keep_empty=False, template=None):
+    """Rewrites an edited paragraph from formatted pieces [{t, b, i, u, k, v, c, s, f, h}] - used when the typed text no longer lines up with
+    the original runs (bold applied, text pasted over several runs ...). keep_empty leaves an empty run carrying the formatting of the first
+    piece when there is no text at all (a new, empty paragraph keeps the look of the one it came from)."""
     from docx.oxml import OxmlElement
     runs = para_runs(p)
-    template = None
-    for r in runs:
-        if r.find(".//" + qn("w:drawing")) is None:
-            template = r
-            break
+    tpl = None
+    if template is not None:
+        tpl = template
+    else:
+        for r in runs:
+            if r.find(".//" + qn("w:drawing")) is None:
+                tpl = r.find(qn("w:rPr"))
+                break
     keep_pics = [r for r in runs if r.find(".//" + qn("w:drawing")) is not None]
     for r in runs:
         if r not in keep_pics:
             parent = r.getparent()
             parent.remove(r)
+    added = 0
     for seg in segments:
         text = seg.get("t", "")
         if text == "":
             continue
         r = OxmlElement("w:r")
-        if template is not None and template.find(qn("w:rPr")) is not None:
-            rpr = copy.deepcopy(template.find(qn("w:rPr")))
-        else:
-            rpr = OxmlElement("w:rPr")
-        for tag in ("w:b", "w:i", "w:u", "w:color", "w:sz", "w:szCs", "w:bCs", "w:iCs"):
-            for x in rpr.findall(qn(tag)):
-                rpr.remove(x)
-        if seg.get("b"):
-            rpr.append(OxmlElement("w:b"))
-        if seg.get("i"):
-            rpr.append(OxmlElement("w:i"))
-        if seg.get("u"):
-            u = OxmlElement("w:u")
-            u.set(qn("w:val"), "single")
-            rpr.append(u)
-        if seg.get("c") and re.fullmatch(r"[0-9a-fA-F]{6}", seg["c"]):
-            c = OxmlElement("w:color")
-            c.set(qn("w:val"), seg["c"].upper())
-            rpr.append(c)
-        if seg.get("s"):
-            try:
-                sz = OxmlElement("w:sz")
-                sz.set(qn("w:val"), str(int(round(float(seg["s"]) * 2))))
-                rpr.append(sz)
-            except (TypeError, ValueError):
-                pass
-        # schema order: keep rFonts first, then the rest as written (Word is tolerant of rPr order in practice)
-        r.append(rpr)
+        r.append(_seg_rpr(tpl, seg))
         set_run_text(r, text)
-        # place before the first picture run (or at the end)
+        p.append(r)
+        added += 1
+    if not added and keep_empty and segments:
+        r = OxmlElement("w:r")
+        r.append(_seg_rpr(tpl, segments[0]))
         p.append(r)
 
 
@@ -680,6 +927,389 @@ def structural(doc, op, path_text):
         parent.remove(el)
         return True, "Paragraph deleted."
     return False, "Unknown action."
+
+
+# ------------------------------------------------------------------ paragraph formatting (styles, alignment, lists, indent, spacing)
+NAVY = "1B2A41"
+_STYLE_SPECS = {
+    "Title": ("title", '<w:pPr><w:spacing w:before="0" w:after="160"/><w:contextualSpacing/></w:pPr>'
+                       f'<w:rPr><w:b/><w:bCs/><w:color w:val="{NAVY}"/><w:sz w:val="52"/><w:szCs w:val="52"/></w:rPr>'),
+    "Heading1": ("heading 1", '<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="280" w:after="100"/><w:outlineLvl w:val="0"/></w:pPr>'
+                              f'<w:rPr><w:b/><w:bCs/><w:color w:val="{NAVY}"/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr>'),
+    "Heading2": ("heading 2", '<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="220" w:after="80"/><w:outlineLvl w:val="1"/></w:pPr>'
+                              f'<w:rPr><w:b/><w:bCs/><w:color w:val="{NAVY}"/><w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr>'),
+    "Heading3": ("heading 3", '<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="160" w:after="60"/><w:outlineLvl w:val="2"/></w:pPr>'
+                              f'<w:rPr><w:b/><w:bCs/><w:color w:val="{NAVY}"/><w:sz w:val="23"/><w:szCs w:val="23"/></w:rPr>'),
+}
+PARA_STYLES = ["Normal", "Title", "Heading1", "Heading2", "Heading3"]
+
+
+def style_id_for(doc, key):
+    """The style id to use for 'Normal' (None - no pStyle needed), 'Title', 'Heading1'..'Heading3': the document's own style when it has one,
+    otherwise a style is added to it first."""
+    if key == "Normal":
+        return None
+    if key not in _STYLE_SPECS:
+        return None
+    name, body = _STYLE_SPECS[key]
+    root = doc.styles.element
+    for st in root.findall(qn("w:style")):
+        n = st.find(qn("w:name"))
+        if st.get(qn("w:type")) == "paragraph" and n is not None and (n.get(qn("w:val")) or "").lower() == name:
+            return st.get(qn("w:styleId"))
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+    xml = (f'<w:style {nsdecls("w")} w:type="paragraph" w:styleId="{key}"><w:name w:val="{name}"/><w:basedOn w:val="Normal"/>'
+           f'<w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>{body}</w:style>')
+    root.append(parse_xml(xml))
+    return key
+
+
+def _ppr(p, create=True):
+    from docx.oxml import OxmlElement
+    ppr = p.find(qn("w:pPr"))
+    if ppr is None and create:
+        ppr = OxmlElement("w:pPr")
+        p.insert(0, ppr)
+    return ppr
+
+
+def _ppr_set(p, tag, attrs=None, remove=False):
+    """Sets (or removes) one direct paragraph property, keeping pPr in schema order."""
+    from docx.oxml import OxmlElement
+    ppr = _ppr(p, create=not remove)
+    if ppr is None:
+        return None
+    for x in ppr.findall(qn(tag)):
+        ppr.remove(x)
+    el = None
+    if not remove:
+        el = OxmlElement(tag)
+        for k, v in (attrs or {}).items():
+            el.set(qn(k), str(v))
+        ppr.append(el)
+    _sort_children(ppr, _PPR_ORDER)
+    return el
+
+
+_BULLETS = ["•", "–", "▪"]
+_NUMBERS = [("decimal", "%1."), ("lowerLetter", "%2."), ("lowerRoman", "%3.")]
+
+
+def _numbering_root_create(doc):
+    return doc.part.numbering_part.element        # python-docx adds an empty numbering part when the file has none
+
+
+def _abstract_for(doc, kind):
+    """The abstractNum id of the app's bullet / numbered list definition, created on first use."""
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+    root = _numbering_root_create(doc)
+    marker = "NL-" + kind
+    for an in root.findall(qn("w:abstractNum")):
+        nm = an.find(qn("w:name"))
+        if nm is not None and nm.get(qn("w:val")) == marker:
+            return an.get(qn("w:abstractNumId"))
+    ids = [int(x.get(qn("w:abstractNumId"))) for x in root.findall(qn("w:abstractNum")) if (x.get(qn("w:abstractNumId")) or "").isdigit()]
+    new_id = str(max(ids) + 1 if ids else 0)
+    lvls = []
+    for i in range(9):
+        left, hang = 720 + 360 * i, 360
+        if kind == "bullet":
+            fmt, text = "bullet", _BULLETS[i % 3]
+        else:
+            fmt, text0 = _NUMBERS[i % 3]
+            text = text0.replace("%1", "%%%d" % (i + 1)).replace("%2", "%%%d" % (i + 1)).replace("%3", "%%%d" % (i + 1))
+        lvls.append(f'<w:lvl w:ilvl="{i}"><w:start w:val="1"/><w:numFmt w:val="{fmt}"/><w:lvlText w:val="{text}"/><w:lvlJc w:val="left"/>'
+                    f'<w:pPr><w:ind w:left="{left}" w:hanging="{hang}"/></w:pPr></w:lvl>')
+    xml = (f'<w:abstractNum {nsdecls("w")} w:abstractNumId="{new_id}"><w:multiLevelType w:val="hybridMultilevel"/>'
+           f'<w:name w:val="{marker}"/>{"".join(lvls)}</w:abstractNum>')
+    el = parse_xml(xml)
+    first_num = root.find(qn("w:num"))
+    if first_num is not None:
+        first_num.addprevious(el)
+    else:
+        root.append(el)
+    return new_id
+
+
+def _new_num(doc, abs_id, restart):
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+    root = _numbering_root_create(doc)
+    ids = [int(x.get(qn("w:numId"))) for x in root.findall(qn("w:num")) if (x.get(qn("w:numId")) or "").isdigit()]
+    nid = str(max(ids) + 1 if ids else 1)
+    ov = '<w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride>' if restart else ""
+    root.append(parse_xml(f'<w:num {nsdecls("w")} w:numId="{nid}"><w:abstractNumId w:val="{abs_id}"/>{ov}</w:num>'))
+    return nid
+
+
+def _list_kind(ctx, p):
+    nl = ctx.para_list(p)
+    if not nl:
+        return None, None, None
+    lv = ctx.num.level(*nl)
+    return nl[0], nl[1], ("bullet" if lv and lv["fmt"] == "bullet" else "number")
+
+
+def _prev_block(p):
+    parent = p.getparent()
+    blocks = _blocks(parent)
+    i = blocks.index(p)
+    return blocks[i - 1] if i > 0 else None
+
+
+def _strip_runs_fmt(p, tags):
+    for r in para_runs(p):
+        rpr = r.find(qn("w:rPr"))
+        if rpr is None:
+            continue
+        for t in tags:
+            for x in rpr.findall(qn(t)):
+                rpr.remove(x)
+
+
+def _apply_one(doc, ctx, p, action, value):
+    from docx.oxml import OxmlElement
+    reload = False
+    if action == "style":
+        key = value if value in PARA_STYLES else "Normal"
+        sid = style_id_for(doc, key)
+        if sid:
+            _ppr_set(p, "w:pStyle", {"w:val": sid})
+            _strip_runs_fmt(p, ["w:sz", "w:szCs", "w:rFonts", "w:color", "w:b", "w:bCs"])
+        else:
+            _ppr_set(p, "w:pStyle", remove=True)
+        # keep list indents out of the way of headings
+    elif action == "align":
+        val = {"left": "left", "center": "center", "right": "right", "justify": "both"}.get(value)
+        if not val:
+            return False
+        _ppr_set(p, "w:jc", {"w:val": val})
+    elif action == "list":
+        cur_id, cur_lvl, cur_kind = _list_kind(ctx, p)
+        if value in ("bullet", "number"):
+            if cur_kind == value:
+                st = ctx.styles.numpr(ctx.para_style_id(p))
+                if st and st[0] not in (None, "0"):
+                    _ppr_set(p, "w:numPr")                      # list comes from the style: switch it off with numId 0
+                    ppr = _ppr(p)
+                    npr = ppr.find(qn("w:numPr"))
+                    for k, v in (("w:ilvl", "0"), ("w:numId", "0")):
+                        e = OxmlElement(k)
+                        e.set(qn("w:val"), v)
+                        npr.append(e)
+                else:
+                    _ppr_set(p, "w:numPr", remove=True)
+            else:
+                abs_id = _abstract_for(doc, value)
+                prev = _prev_block(p)
+                join = None
+                if prev is not None and prev.tag == qn("w:p"):
+                    pid, plvl, pkind = _list_kind(ctx, prev)
+                    if pkind == value:
+                        join = pid
+                if join is None:
+                    join = _new_num(doc, abs_id, restart=(value == "number"))
+                _ppr_set(p, "w:numPr")
+                npr = _ppr(p).find(qn("w:numPr"))
+                for k, v in (("w:ilvl", cur_lvl or 0), ("w:numId", join)):
+                    e = OxmlElement(k)
+                    e.set(qn("w:val"), str(v))
+                    npr.append(e)
+                _ppr_set(p, "w:ind", remove=True)
+            reload = True
+        else:
+            _ppr_set(p, "w:numPr", remove=True)
+            reload = True
+    elif action == "indent":
+        step = 1 if value in (1, "1", "+1", "in") else -1
+        cur_id, cur_lvl, cur_kind = _list_kind(ctx, p)
+        if cur_id is not None:
+            lvl = min(8, max(0, (cur_lvl or 0) + step))
+            direct = _numpr(p.find(qn("w:pPr")))
+            if direct is None or direct[0] is None:
+                return False                                   # a list that comes from the style: leave it
+            _ppr_set(p, "w:numPr")
+            npr = _ppr(p).find(qn("w:numPr"))
+            for k, v in (("w:ilvl", lvl), ("w:numId", direct[0])):
+                e = OxmlElement(k)
+                e.set(qn("w:val"), str(v))
+                npr.append(e)
+            _ppr_set(p, "w:ind", remove=True)
+            reload = True
+        else:
+            ppr = _ppr(p)
+            ind = ppr.find(qn("w:ind"))
+            left = 0
+            if ind is not None:
+                try:
+                    left = int(ind.get(qn("w:left")) or ind.get(qn("w:start")) or 0)
+                except ValueError:
+                    left = 0
+            left = max(0, left + 720 * step)
+            attrs = {"w:left": left}
+            if ind is not None:
+                for k in ("w:right", "w:firstLine", "w:hanging"):
+                    if ind.get(qn(k)) is not None:
+                        attrs[k] = ind.get(qn(k))
+            _ppr_set(p, "w:ind", attrs)
+    elif action == "line":
+        try:
+            mult = float(value)
+        except (TypeError, ValueError):
+            return False
+        if not 0.5 <= mult <= 4:
+            return False
+        ppr = _ppr(p)
+        sp = ppr.find(qn("w:spacing"))
+        attrs = {k: sp.get(qn(k)) for k in ("w:before", "w:after") if sp is not None and sp.get(qn(k)) is not None}
+        attrs["w:line"] = int(round(240 * mult))
+        attrs["w:lineRule"] = "auto"
+        _ppr_set(p, "w:spacing", attrs)
+    elif action in ("space_before", "space_after"):
+        try:
+            pt = float(value)
+        except (TypeError, ValueError):
+            return False
+        ppr = _ppr(p)
+        sp = ppr.find(qn("w:spacing"))
+        attrs = {k: sp.get(qn(k)) for k in ("w:before", "w:after", "w:line", "w:lineRule") if sp is not None and sp.get(qn(k)) is not None}
+        attrs["w:before" if action == "space_before" else "w:after"] = int(round(pt * 20))
+        _ppr_set(p, "w:spacing", attrs)
+    elif action == "page_break":
+        ppr = p.find(qn("w:pPr"))
+        on = ppr is not None and ppr.find(qn("w:pageBreakBefore")) is not None
+        _ppr_set(p, "w:pageBreakBefore", remove=on)
+    elif action == "clear":
+        for r in para_runs(p):
+            rpr = r.find(qn("w:rPr"))
+            if rpr is not None:
+                r.remove(rpr)
+        ppr = p.find(qn("w:pPr"))
+        if ppr is not None:
+            for t in ("w:pStyle", "w:jc", "w:ind", "w:spacing", "w:shd", "w:pBdr", "w:tabs", "w:keepNext", "w:keepLines", "w:pageBreakBefore"):
+                for x in ppr.findall(qn(t)):
+                    ppr.remove(x)
+    else:
+        return False
+    return reload
+
+
+def format_paragraphs(doc, paths, action, value=None):
+    """Applies a paragraph format to the paragraphs at `paths`. Returns (ok, message, reload) - `reload` when other paragraphs' numbers or
+    positions may have changed (lists), otherwise only the touched paragraphs need redrawing."""
+    ctx = _Ctx(doc)
+    done, reload = 0, False
+    seen = set()
+    for pt in paths or []:
+        path = parse_path(pt)
+        if not path or tuple(path) in seen:
+            continue
+        seen.add(tuple(path))
+        p = resolve(doc, path)
+        if p is None or p.tag != qn("w:p"):
+            continue
+        r = _apply_one(doc, ctx, p, action, value)
+        if r is False and action not in ("style", "align", "list", "indent", "line", "space_before", "space_after", "page_break", "clear"):
+            return False, "Unknown action.", False
+        done += 1
+        reload = reload or bool(r)
+        if action == "list":                  # later paragraphs of a multi-paragraph selection must see the list just made
+            ctx = _Ctx(doc)
+    if not done:
+        return False, "Click in a paragraph first.", False
+    return True, "Done.", reload
+
+
+def render_paragraphs(doc, paths):
+    """[{path, html}] - the paragraphs at `paths` as the page shows them, with list numbers counted from the start of the document."""
+    out = []
+    want = {}
+    for pt in paths or []:
+        path = parse_path(pt)
+        el = resolve(doc, path) if path else None
+        if el is not None and el.tag == qn("w:p"):
+            want[id(el)] = (pt, path, el)
+    if not want:
+        return out
+    ctx = _Ctx(doc)
+    for p in doc.element.body.iter(qn("w:p")):
+        if id(p) in want:
+            pt, path, el = want[id(p)]
+            out.append({"path": ".".join(str(x) for x in path), "html": _para_html(ctx, el, list(path), in_table=len(path) > 1)})
+            if len(out) == len(want):
+                break
+        else:
+            nl = ctx.para_list(p)
+            if nl and ctx.num.level(*nl) is not None:
+                ctx.num.label(*nl)
+    return out
+
+
+# ------------------------------------------------------------------ Enter / Backspace: split and join paragraphs
+def split_paragraph(doc, path_text, before, after):
+    """Enter in the middle of a paragraph: the text before the caret stays, the text after it becomes a new paragraph below (same formatting;
+    a heading is followed by a normal paragraph). Returns (ok, message, info)."""
+    path = parse_path(path_text)
+    p = resolve(doc, path) if path else None
+    if p is None or p.tag != qn("w:p"):
+        return False, "That place is no longer in the paper - reload the page.", None
+    tpl = None
+    for r in para_runs(p):
+        if r.find(".//" + qn("w:drawing")) is None:
+            tpl = copy.deepcopy(r.find(qn("w:rPr"))) if r.find(qn("w:rPr")) is not None else None
+            break
+    ctx = _Ctx(doc)
+    kind = _list_kind(ctx, p)[2]
+    new = copy.deepcopy(p)
+    for ch in list(new):
+        if ch.tag != qn("w:pPr"):
+            new.remove(ch)
+    nppr = new.find(qn("w:pPr"))
+    if nppr is not None:
+        for t in ("w:sectPr", "w:pageBreakBefore"):
+            for x in nppr.findall(qn(t)):
+                nppr.remove(x)
+    _segments_to_runs(p, before or [], keep_empty=True, template=tpl)
+    after = after or []
+    _segments_to_runs(new, after, keep_empty=True, template=tpl)
+    at_end = not "".join(a.get("t", "") for a in after)
+    if at_end and nppr is not None:
+        st = nppr.find(qn("w:pStyle"))
+        if st is not None and (st.get(qn("w:val")) or "").lower().startswith(("heading", "title")):
+            nppr.remove(st)
+    p.addnext(new)
+    new_path = list(path[:-1]) + [path[-1] + 1]
+    return True, "Paragraph split.", {"path": ".".join(str(x) for x in new_path), "numbered": kind == "number"}
+
+
+def merge_paragraph(doc, path_text):
+    """Backspace at the very start of a paragraph: its text joins the paragraph above. Returns (ok, message, info{path, offset})."""
+    path = parse_path(path_text)
+    p = resolve(doc, path) if path else None
+    if p is None or p.tag != qn("w:p") or path[-1] == 0:
+        return False, "Nothing above to join with.", None
+    prev = _prev_block(p)
+    if prev is None or prev.tag != qn("w:p"):
+        return False, "Nothing above to join with.", None
+    prev_text = para_text(prev)
+    if any(r.find(".//" + qn("w:drawing")) is not None for r in para_runs(prev)):
+        return False, "The paragraph above holds a picture.", None
+    if not prev_text.strip():                              # an empty paragraph above: the lower one keeps its own formatting
+        old = prev.find(qn("w:pPr"))
+        if old is not None:
+            prev.remove(old)
+        new_ppr = p.find(qn("w:pPr"))
+        if new_ppr is not None:
+            prev.insert(0, copy.deepcopy(new_ppr))
+        for r in para_runs(prev):
+            r.getparent().remove(r)
+    for ch in list(p):
+        if ch.tag != qn("w:pPr"):
+            prev.append(ch)
+    p.getparent().remove(p)
+    return True, "Joined.", {"path": ".".join(str(x) for x in list(path[:-1]) + [path[-1] - 1]), "offset": 0 if not prev_text.strip() else len(prev_text)}
 
 
 def save_atomic(doc, filename):

@@ -2,7 +2,22 @@
 {% block title %}{{ doc.original_filename }} - Working Papers - {{ firm_name }}{% endblock %}
 {% block content %}
 <style>
-  .wp-bar { position: sticky; top: 0; z-index: 20; background: #fff; border: 1px solid #d9dde3; border-radius: 8px; padding: 8px 12px; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .wp-sticky { position: sticky; top: 0; z-index: 20; margin-bottom: 14px; }
+  .wp-bar { background: #fff; border: 1px solid #d9dde3; border-radius: 8px; padding: 6px 12px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .wp-bar + .wp-bar { margin-top: 4px; }
+  .wp-bar select { font: inherit; font-size: 12.5px; padding: 3px 4px; border: 1px solid #c8ced6; background: #f7f8fa; border-radius: 5px; color: #1b2a41; max-width: 150px; }
+  .wp-bar select#f-size { width: 62px; }
+  .wp-bar button.on { background: #fbf2cf; border-color: #d4af37; }
+  .wp-bar button svg { display: block; width: 15px; height: 15px; }
+  .wp-bar button.ic { padding: 4px 6px; }
+  .wp-bar .swatch { display: inline-block; width: 14px; height: 3px; margin-top: 1px; background: #1b2a41; }
+  .wp-pop { position: absolute; z-index: 30; background: #fff; border: 1px solid #c8ced6; border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.18); padding: 8px; }
+  .wp-pop[hidden] { display: none; }
+  .wp-pop .grid { display: grid; grid-template-columns: repeat(8, 22px); gap: 4px; }
+  .wp-pop .grid button { width: 22px; height: 22px; padding: 0; border-radius: 4px; border: 1px solid #b9c0ca; }
+  .wp-pop .grid button.none { background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1 9L9 1' stroke='%23b02a2a'/%3E%3C/svg%3E") center/cover; }
+  .wp-pop .item { display: block; width: 100%; text-align: left; margin: 0 0 2px; white-space: nowrap; }
+  .wp-pop .cap { font-size: 11px; color: #5b6573; margin: 4px 0 2px; }
   .wp-bar .sep { width: 1px; height: 22px; background: #d9dde3; margin: 0 4px; }
   .wp-bar button, .wp-bar a.tb { font: inherit; font-size: 12.5px; padding: 4px 9px; border: 1px solid #c8ced6; background: #f7f8fa; border-radius: 5px; cursor: pointer; color: #1b2a41; text-decoration: none; margin: 0; }
   .wp-bar button:hover, .wp-bar a.tb:hover { background: #eaeef3; }
@@ -15,8 +30,10 @@
   .wp-p:hover { background: rgba(212, 175, 55, .07); }
   .wp-p:focus { background: rgba(212, 175, 55, .13); box-shadow: 0 0 0 1px rgba(212, 175, 55, .55); }
   .wp-p.ro, .wp-p[contenteditable=false] { background: none !important; box-shadow: none !important; }
-  .wp-p[data-list]::before { content: "\2022"; position: absolute; margin-left: -14px; }
   .wp-p[data-list] { position: relative; }
+  .wp-p[data-label]::before { content: attr(data-label); position: absolute; left: var(--lab, 0px); white-space: nowrap; font-family: inherit; }
+  .wp-p[data-pb] { border-top: 1px dashed #9aa5b4 !important; margin-top: 16px !important; padding-top: 6px; }
+  .wp-p[data-pb]::after { content: "page break"; position: absolute; right: 0; top: -9px; font: 10px Arial, sans-serif; color: #7a8594; background: #fff; padding: 0 4px; }
   .wp-t { border-collapse: collapse; table-layout: fixed; margin: 4px 0; }
   .wp-t td { padding: 3px 6px; vertical-align: top; overflow-wrap: anywhere; }
   .wp-t td:focus-within { background: rgba(212, 175, 55, .05); }
@@ -34,24 +51,59 @@
 
 {% if locked %}<div class="wp-locked-note">This working paper is signed off by the partner, so it is read-only. Remove the partner sign-off on the Working Papers tab to change it.</div>{% endif %}
 
+<div class="wp-sticky" id="wpsticky">
 <div class="wp-bar" id="wpbar">
   <a class="tb" href="{{ back }}" title="Back to the Working Papers tab">&larr; Working Papers</a>
   <span class="sep"></span>
-  <button type="button" data-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>
-  <button type="button" data-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
-  <button type="button" data-cmd="underline" title="Underline (Ctrl+U)"><u>U</u></button>
   <button type="button" data-cmd="undo" title="Undo (Ctrl+Z)">&#8630;</button>
   <button type="button" data-cmd="redo" title="Redo (Ctrl+Y)">&#8631;</button>
   <span class="sep"></span>
   <button type="button" id="b-row-add" title="Add a table row below the one you are in">+ Row</button>
   <button type="button" id="b-row-del" title="Delete the table row you are in">&minus; Row</button>
-  <button type="button" id="b-par-add" title="Add a paragraph below the one you are in">+ Paragraph</button>
+  <button type="button" id="b-par-add" title="Add an empty paragraph below the one you are in">+ Paragraph</button>
   <button type="button" id="b-par-del" title="Delete the paragraph you are in">&minus; Paragraph</button>
   <span class="sep"></span>
   <a class="tb" href="{{ url_for('engagements.download_document', doc_id=doc.id) }}" title="Download this version as a Word file">Download .docx</a>
   <span class="sep"></span>
   <button type="button" id="b-claude" class="claude-btn" aria-pressed="false" title="Open or close Claude, the working paper assistant"><span class="cl-mark" aria-hidden="true">&#10043;</span>Claude</button>
   <span class="wp-status" id="wpstatus">Opened - changes save automatically</span>
+</div>
+<div class="wp-bar" id="wpfmt">
+  <select id="f-style" title="Paragraph style">
+    <option value="Normal">Normal</option><option value="Title">Title</option><option value="Heading1">Heading 1</option>
+    <option value="Heading2">Heading 2</option><option value="Heading3">Heading 3</option>
+  </select>
+  <select id="f-font" title="Font">
+    {% for fn in ['Calibri', 'Arial', 'Times New Roman', 'Cambria', 'Georgia', 'Verdana', 'Tahoma', 'Segoe UI', 'Courier New'] %}<option value="{{ fn }}">{{ fn }}</option>{% endfor %}
+  </select>
+  <select id="f-size" title="Font size (pt)">
+    {% for sz in [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48] %}<option value="{{ sz }}">{{ sz }}</option>{% endfor %}
+  </select>
+  <span class="sep"></span>
+  <button type="button" data-run="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+  <button type="button" data-run="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+  <button type="button" data-run="underline" title="Underline (Ctrl+U)"><u>U</u></button>
+  <button type="button" data-run="strikeThrough" title="Strikethrough"><s>S</s></button>
+  <button type="button" data-run="superscript" title="Superscript">x&sup2;</button>
+  <button type="button" data-run="subscript" title="Subscript">x<sub style="font-size:9px">2</sub></button>
+  <button type="button" data-menu="color" title="Text colour">A<span class="swatch" id="sw-color"></span></button>
+  <button type="button" data-menu="hilite" title="Highlight colour"><span style="background:#ffff00;padding:0 3px;">ab</span><span class="swatch" id="sw-hilite" style="background:#ffff00"></span></button>
+  <span class="sep"></span>
+  <button type="button" class="ic" data-fmt="align:left" title="Align left"><svg viewBox="0 0 16 16"><path d="M1 3h14M1 6.5h9M1 10h14M1 13.5h9" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></button>
+  <button type="button" class="ic" data-fmt="align:center" title="Centre"><svg viewBox="0 0 16 16"><path d="M1 3h14M3.5 6.5h9M1 10h14M3.5 13.5h9" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></button>
+  <button type="button" class="ic" data-fmt="align:right" title="Align right"><svg viewBox="0 0 16 16"><path d="M1 3h14M6 6.5h9M1 10h14M6 13.5h9" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></button>
+  <button type="button" class="ic" data-fmt="align:justify" title="Justify"><svg viewBox="0 0 16 16"><path d="M1 3h14M1 6.5h14M1 10h14M1 13.5h14" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></button>
+  <span class="sep"></span>
+  <button type="button" data-fmt="list:bullet" title="Bullets">&#8226;&#8801;</button>
+  <button type="button" data-fmt="list:number" title="Numbering">1.&#8801;</button>
+  <button type="button" data-fmt="indent:-1" title="Decrease indent (Shift+Tab in a list)">&#8676;</button>
+  <button type="button" data-fmt="indent:1" title="Increase indent (Tab in a list)">&#8677;</button>
+  <button type="button" data-menu="spacing" title="Line and paragraph spacing">&#8597;&#8801;</button>
+  <span class="sep"></span>
+  <button type="button" data-fmt="page_break:1" title="Start this paragraph on a new page (click again to remove)">Page break</button>
+  <button type="button" data-fmt="clear:1" title="Clear formatting of the paragraph">Clear</button>
+</div>
+<div class="wp-pop" id="wppop" hidden></div>
 </div>
 
 <script>
@@ -126,7 +178,7 @@ window.__wpHooks = function (ctx) {
   function setStatus(t, err) { statusEl.textContent = t; statusEl.className = 'wp-status' + (err ? ' err' : ''); }
   if (LOCKED) {
     page.querySelectorAll('.wp-p').forEach(function (p) { p.setAttribute('contenteditable', 'false'); });
-    document.querySelectorAll('#wpbar button').forEach(function (b) { b.disabled = true; });
+    document.querySelectorAll('#wpsticky button, #wpsticky select').forEach(function (b) { b.disabled = true; });
     setStatus('Read-only (partner signed)');
   }
 
@@ -151,14 +203,37 @@ window.__wpHooks = function (ctx) {
     }
     return true;
   }
+  var DEFAULT_COLOR = '111111';
+  function bgOf(el, p) {
+    for (var e = el; e && e !== p; e = e.parentElement) {          // only text highlighting (spans inside the paragraph), not the paragraph's own hover colour
+      var b = getComputedStyle(e).backgroundColor;
+      if (b && b !== 'transparent' && !/rgba\(\d+, \d+, \d+, 0(\.\d+)?\)/.test(b)) return hex(b);
+    }
+    return null;
+  }
+  function styleOf(el, p) {
+    var cs = getComputedStyle(el), u = false, k = false, vert = null, sizeEl = el;
+    for (var e = el; e; e = e.parentElement) {
+      var c2 = getComputedStyle(e), dl = c2.textDecorationLine || '';
+      if (dl.indexOf('underline') >= 0) u = true;
+      if (dl.indexOf('line-through') >= 0) k = true;
+      if (!vert && (c2.verticalAlign === 'super' || c2.verticalAlign === 'sub')) { vert = c2.verticalAlign; sizeEl = e.parentElement || el; }
+      if (e === p) break;
+    }
+    var fam = (cs.fontFamily || '').split(',')[0].replace(/^\s*["']|["']\s*$/g, '').trim();
+    var col = hex(cs.color), pcol = hex(getComputedStyle(p).color);
+    return { b: parseInt(cs.fontWeight, 10) >= 600 || cs.fontWeight === 'bold', i: cs.fontStyle === 'italic', u: u, k: k, v: vert,
+             c: (col && col !== pcol && col !== DEFAULT_COLOR) ? col : null, f: fam || null, h: bgOf(el, p),
+             s: Math.round(parseFloat(getComputedStyle(sizeEl).fontSize) * 0.75 * 2) / 2 };
+  }
+  var SKEYS = ['b', 'i', 'u', 'k', 'v', 'c', 'f', 'h', 's'];
   function segments(p) {
     var segs = [];
     function push(t, el) {
       if (t === '') return;
-      var cs = getComputedStyle(el);
-      var s = { t: t, b: parseInt(cs.fontWeight, 10) >= 600 || cs.fontWeight === 'bold', i: cs.fontStyle === 'italic', u: (cs.textDecorationLine || '').indexOf('underline') >= 0, c: hex(cs.color), s: Math.round(parseFloat(cs.fontSize) * 0.75 * 2) / 2 };
+      var s = styleOf(el, p); s.t = t;
       var L = segs[segs.length - 1];
-      if (L && L.b === s.b && L.i === s.i && L.u === s.u && L.c === s.c && L.s === s.s) L.t += t; else segs.push(s);
+      if (L && SKEYS.every(function (k) { return L[k] === s[k]; })) L.t += t; else segs.push(s);
     }
     (function walk(node) {
       node.childNodes.forEach(function (n) {
@@ -171,7 +246,7 @@ window.__wpHooks = function (ctx) {
   }
   function change(p) {
     var path = p.getAttribute('data-path');
-    if (regular(p)) {
+    if (regular(p) && !p.hasAttribute('data-fmt')) {
       var runs = {};
       p.querySelectorAll(':scope > span.wr:not(.pic)').forEach(function (s) { runs[s.getAttribute('data-r')] = plainText(s); });
       return { path: path, runs: runs };
@@ -200,7 +275,10 @@ window.__wpHooks = function (ctx) {
       .catch(function () { saving = false; setStatus('Could not save - check your connection', true); keys.forEach(function (k) { dirty[k] = dirty[k] || page.querySelector('[data-path="' + k + '"]'); }); return false; });
   }
 
-  page.addEventListener('input', function (e) { var p = e.target.closest && e.target.closest('.wp-p'); if (p && !LOCKED) queue(p); });
+  page.addEventListener('input', function (e) {
+    var p = e.target.closest && e.target.closest('.wp-p');
+    if (p && !LOCKED) { if (e.inputType && e.inputType.indexOf('format') === 0) p.setAttribute('data-fmt', '1'); queue(p); }
+  });
   page.addEventListener('focusin', function (e) { var p = e.target.closest && e.target.closest('.wp-p'); if (p && p.getAttribute('contenteditable') === 'true') last = p; });
   page.addEventListener('paste', function (e) {
     var p = e.target.closest && e.target.closest('.wp-p'); if (!p) return;
@@ -209,10 +287,21 @@ window.__wpHooks = function (ctx) {
     document.execCommand('insertText', false, t);
   });
   page.addEventListener('keydown', function (e) {
-    var p = e.target.closest && e.target.closest('.wp-p'); if (!p) return;
-    if (e.key === 'Enter') { e.preventDefault(); document.execCommand('insertLineBreak'); return; }
+    var p = e.target.closest && e.target.closest('.wp-p'); if (!p || LOCKED) return;
+    if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      if (e.shiftKey) document.execCommand('insertLineBreak'); else enterKey(p);
+      return;
+    }
+    if (e.key === 'Backspace' && atStart(p)) {
+      if (p.hasAttribute('data-label')) { e.preventDefault(); fmtPara('list', 'none'); return; }
+      var prev = p.previousElementSibling;
+      if (prev && prev.classList.contains('wp-p') && prev.getAttribute('contenteditable') === 'true') { e.preventDefault(); mergeUp(p); }
+      return;
+    }
     if (e.key === 'Tab') {
       e.preventDefault();
+      if (p.hasAttribute('data-label')) { fmtPara('indent', e.shiftKey ? -1 : 1); return; }
       var all = Array.prototype.slice.call(page.querySelectorAll('.wp-p[contenteditable=true]'));
       var i = all.indexOf(p), nx = all[i + (e.shiftKey ? -1 : 1)];
       if (nx) { nx.focus(); var r = document.createRange(); r.selectNodeContents(nx); var s = window.getSelection(); s.removeAllRanges(); s.addRange(r); }
@@ -222,6 +311,258 @@ window.__wpHooks = function (ctx) {
     b.addEventListener('mousedown', function (e) { e.preventDefault(); });
     b.addEventListener('click', function () { if (!LOCKED) { document.execCommand(b.getAttribute('data-cmd')); if (last) queue(last); } });
   });
+
+  /* ---------- formatting toolbar ---------- */
+  var FMT_URL = {{ url_for('wpedit.fmt', doc_id=doc.id)|tojson }}, SPLIT_URL = {{ url_for('wpedit.split', doc_id=doc.id)|tojson }}, MERGE_URL = {{ url_for('wpedit.merge', doc_id=doc.id)|tojson }};
+  var savedRange = null, pop = document.getElementById('wppop');
+  function post(url, body) {
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) { return r.json(); });
+  }
+  function inPage(n) { return n && page.contains(n.nodeType === 3 ? n.parentNode : n); }
+  function paraOf(n) { var el = n && (n.nodeType === 3 ? n.parentNode : n); return el && el.closest ? el.closest('.wp-p') : null; }
+  document.addEventListener('selectionchange', function () {
+    var s = window.getSelection();
+    if (s && s.rangeCount && inPage(s.anchorNode)) { savedRange = s.getRangeAt(0).cloneRange(); syncBar(); }
+  });
+  function restore() {
+    if (!savedRange) return;
+    var s = window.getSelection(); s.removeAllRanges(); s.addRange(savedRange);
+  }
+  function selectedParas() {
+    var out = [], s = window.getSelection();
+    if (s.rangeCount) {
+      var r = s.getRangeAt(0);
+      if (page.contains(r.commonAncestorContainer) || r.commonAncestorContainer === page)
+        page.querySelectorAll('.wp-p[contenteditable=true]').forEach(function (p) { if (r.intersectsNode(p)) out.push(p); });
+    }
+    if (!out.length && last) out.push(last);
+    return out;
+  }
+  function setCaret(p, off) {
+    p.focus();
+    var r = document.createRange(), count = 0, done = false;
+    (function walk(n) {
+      n.childNodes.forEach(function (c) {
+        if (done) return;
+        if (c.nodeType === 3) { var L = c.nodeValue.length; if (count + L >= off) { r.setStart(c, Math.max(off - count, 0)); done = true; } else count += L; }
+        else if (c.nodeName === 'BR') { if (count + 1 > off) { r.setStartBefore(c); done = true; } else count++; }
+        else if (c.nodeType === 1 && !c.classList.contains('pic')) walk(c);
+      });
+    })(p);
+    if (!done) {
+      var sp = p.querySelector(':scope > span.wr:not(.pic)');
+      if (sp && !sp.textContent) r.setStart(sp, 0); else { r.selectNodeContents(p); r.collapse(false); }
+    }
+    r.collapse(true);
+    var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+    last = p;
+  }
+  function textBefore(p) {         // number of characters from the start of the paragraph to the caret
+    var s = window.getSelection(); if (!s.rangeCount || !p.contains(s.getRangeAt(0).startContainer)) return 0;
+    var r = document.createRange(); r.selectNodeContents(p); r.setEnd(s.getRangeAt(0).startContainer, s.getRangeAt(0).startOffset);
+    var d = document.createElement('div'); d.appendChild(r.cloneContents());
+    return plainText(d).length;
+  }
+  function atStart(p) {
+    var s = window.getSelection(); if (!s.rangeCount || !s.isCollapsed) return false;
+    var r = document.createRange(); r.selectNodeContents(p); r.setEnd(s.getRangeAt(0).startContainer, s.getRangeAt(0).startOffset);
+    var f = r.cloneContents();
+    return f.textContent === '' && !f.querySelector('br,img');
+  }
+  function rememberFocus(path, offset) {
+    try { sessionStorage.setItem('wp_focus_' + location.pathname, JSON.stringify({ path: path, offset: offset || 0 })); sessionStorage.setItem('wp_scroll_' + location.pathname, String(window.scrollY)); } catch (e) {}
+  }
+  function swapParas(list) {
+    var first = null;
+    (list || []).forEach(function (it) {
+      var holder = document.createElement('div'); holder.innerHTML = it.html;
+      var neu = holder.firstElementChild; if (!neu) return;
+      var old = page.querySelector('.wp-p[data-path="' + it.path + '"]');
+      if (old) { if (last === old) last = neu; old.replaceWith(neu); } else if (it.after) { it.after.after(neu); }
+      first = first || neu;
+    });
+    return first;
+  }
+
+  /* run formatting: bold, italic, font, size, colour ... on the selected text (also across several paragraphs) */
+  function runCmd(fn) {
+    if (LOCKED) return;
+    restore();
+    var s = window.getSelection(); if (!s.rangeCount) { setStatus('Click in the paper first', true); return; }
+    var r = s.getRangeAt(0).cloneRange(), paras = selectedParas();
+    document.execCommand('styleWithCSS', false, true);
+    paras.forEach(function (p) {
+      var sub = document.createRange(); sub.selectNodeContents(p);
+      if (p.contains(r.startContainer)) sub.setStart(r.startContainer, r.startOffset);
+      if (p.contains(r.endContainer)) sub.setEnd(r.endContainer, r.endOffset);
+      if (sub.collapsed && paras.length > 1) return;
+      s.removeAllRanges(); s.addRange(sub);
+      fn(p);
+      p.setAttribute('data-fmt', '1'); queue(p);
+    });
+    document.execCommand('styleWithCSS', false, false);
+    savedRange = s.rangeCount ? s.getRangeAt(0).cloneRange() : savedRange;
+    syncBar();
+  }
+  function applySize(pt) {
+    runCmd(function (p) {
+      document.execCommand('fontSize', false, '7');
+      p.querySelectorAll('font[size="7"]').forEach(function (f) { f.removeAttribute('size'); f.style.fontSize = pt + 'pt'; });
+      p.querySelectorAll('[style*="xxx-large"]').forEach(function (el) { el.style.fontSize = pt + 'pt'; });
+      p.querySelectorAll('span[style*="font-size"]').forEach(function (el) { if (el.querySelector('span[style*="xxx-large"]')) el.style.fontSize = ''; });
+    });
+  }
+
+  /* paragraph formatting: done by the server, which sends back the redrawn paragraphs */
+  function fmtPara(action, value) {
+    if (LOCKED) return;
+    var ps = selectedParas(); if (!ps.length) { setStatus('Click in the paper first', true); return; }
+    var paths = ps.map(function (p) { return p.getAttribute('data-path'); }), off = textBefore(ps[0]);
+    flush().then(function () { return post(FMT_URL, { paths: paths, action: action, value: value }); }).then(function (j) {
+      if (!j.ok) { setStatus(j.message || j.error || 'Not done', true); return; }
+      if (j.reload) { rememberFocus(paths[0], off); location.reload(); return; }
+      var f = swapParas(j.paras);
+      if (f) setCaret(f, off);
+      setStatus('All changes saved'); syncBar();
+    }).catch(function () { setStatus('Could not apply - check your connection', true); });
+  }
+
+  /* Enter: split the paragraph at the caret (Shift+Enter is a line break) */
+  function enterKey(p) {
+    var s = window.getSelection(); if (!s.rangeCount) return;
+    if (!s.isCollapsed) { document.execCommand('delete'); if (!s.rangeCount) return; }
+    if (p.hasAttribute('data-label') && !plainText(p).replace(/​/g, '').trim()) { fmtPara('list', 'none'); return; }
+    var SENT = '', node = document.createTextNode(SENT);
+    s.getRangeAt(0).insertNode(node);
+    var segs = segments(p);
+    if (node.parentNode) node.parentNode.removeChild(node);
+    p.normalize();
+    var before = [], after = [], seen = false, carry = null;
+    segs.forEach(function (sg) {
+      if (seen) { after.push(sg); return; }
+      var i = sg.t.indexOf(SENT);
+      if (i < 0) { before.push(sg); return; }
+      seen = true; carry = sg;
+      var a = JSON.parse(JSON.stringify(sg)), b = JSON.parse(JSON.stringify(sg));
+      a.t = sg.t.slice(0, i); b.t = sg.t.slice(i + 1);
+      if (a.t) before.push(a); if (b.t) after.push(b);
+    });
+    if (!carry) return;
+    var empty = JSON.parse(JSON.stringify(carry)); empty.t = '';
+    if (!before.length) before = [empty];
+    if (!after.length) after = [empty];
+    var path = p.getAttribute('data-path');
+    delete dirty[path];
+    flush().then(function () { return post(SPLIT_URL, { path: path, before: before, after: after }); }).then(function (j) {
+      if (!j.ok) { setStatus(j.message || 'Not done', true); return; }
+      if (j.reload) { rememberFocus(j.new_path, 0); location.reload(); return; }
+      shiftAfter(p, 1);
+      var h0 = document.createElement('div'), h1 = document.createElement('div');
+      h0.innerHTML = j.paras[0].html; h1.innerHTML = j.paras[1].html;
+      var e0 = h0.firstElementChild, e1 = h1.firstElementChild;
+      if (last === p) last = e0;
+      p.replaceWith(e0); e0.after(e1);
+      setCaret(e1, 0); setStatus('All changes saved');
+    }).catch(function () { setStatus('Could not save - check your connection', true); });
+  }
+  function shiftAfter(el, delta) {
+    var parts = el.getAttribute('data-path').split('.'); parts.pop();
+    var prefix = parts.length ? parts.join('.') + '.' : '';
+    for (var sib = el.nextElementSibling; sib; sib = sib.nextElementSibling) {
+      if (sib.classList.contains('wp-hf')) continue;
+      var sp = sib.getAttribute('data-path'); if (!sp) continue;
+      var oldp = sp, newp = prefix + (parseInt(sp.slice(prefix.length), 10) + delta);
+      [sib].concat(Array.prototype.slice.call(sib.querySelectorAll('[data-path]'))).forEach(function (n) {
+        var v = n.getAttribute('data-path');
+        if (v === oldp || v.indexOf(oldp + '.') === 0) n.setAttribute('data-path', newp + v.slice(oldp.length));
+      });
+    }
+  }
+  function mergeUp(p) {
+    var path = p.getAttribute('data-path');
+    flush().then(function () { return post(MERGE_URL, { path: path }); }).then(function (j) {
+      if (!j.ok) { setStatus(j.message || 'Not done', true); return; }
+      rememberFocus(j.path, j.offset); location.reload();
+    });
+  }
+
+  /* toolbar wiring */
+  function sticky(sel) { return document.querySelectorAll('#wpfmt ' + sel); }
+  sticky('button').forEach(function (b) { b.addEventListener('mousedown', function (e) { e.preventDefault(); }); });
+  sticky('[data-run]').forEach(function (b) { b.addEventListener('click', function () { var c = b.getAttribute('data-run'); runCmd(function () { document.execCommand(c); }); }); });
+  sticky('[data-fmt]').forEach(function (b) { b.addEventListener('click', function () { var v = b.getAttribute('data-fmt').split(':'); closePop(); fmtPara(v[0], v[1]); }); });
+  function afterSelect(el) { el.blur(); if (last) { restore(); last.focus({ preventScroll: true }); restore(); } }
+  document.getElementById('f-style').addEventListener('change', function () { var v = this.value; afterSelect(this); fmtPara('style', v); });
+  document.getElementById('f-font').addEventListener('change', function () { var v = this.value; runCmd(function () { document.execCommand('fontName', false, v); }); afterSelect(this); });
+  document.getElementById('f-size').addEventListener('change', function () { var v = parseFloat(this.value); applySize(v); afterSelect(this); });
+  var COLORS = ['000000', '404040', '7F7F7F', 'FFFFFF', 'C00000', 'FF0000', 'ED7D31', 'FFC000', 'FFFF00', '92D050', '00B050', '00B0F0', '0070C0', '1B2A41', '7030A0', 'D4AF37'];
+  var MARKS = ['FFFF00', '00FF00', '00FFFF', 'FF00FF', 'D3D3D3', 'FFC000', 'FF9999', '99CCFF'];
+  function closePop() { pop.hidden = true; pop.setAttribute('data-for', ''); }
+  function openPop(btn, html, wire) {
+    if (!pop.hidden && pop.getAttribute('data-for') === btn.getAttribute('data-menu')) { closePop(); return; }
+    pop.innerHTML = html; pop.hidden = false; pop.setAttribute('data-for', btn.getAttribute('data-menu'));
+    var br = btn.getBoundingClientRect(), pr = pop.offsetParent.getBoundingClientRect();
+    pop.style.left = Math.max(0, br.left - pr.left) + 'px'; pop.style.top = (br.bottom - pr.top + 4) + 'px';
+    pop.querySelectorAll('button').forEach(function (b) { b.addEventListener('mousedown', function (e) { e.preventDefault(); }); });
+    wire(pop);
+  }
+  function swatchHtml(list, noneTitle) {
+    return '<div class="grid">' + list.map(function (c) { return '<button type="button" data-c="' + c + '" style="background:#' + c + '" title="#' + c + '"></button>'; }).join('') +
+           '<button type="button" class="none" data-c="" title="' + noneTitle + '"></button></div>';
+  }
+  sticky('[data-menu]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var kind = b.getAttribute('data-menu');
+      if (kind === 'color') openPop(b, swatchHtml(COLORS, 'Automatic colour'), function (pp) {
+        pp.querySelectorAll('[data-c]').forEach(function (x) { x.addEventListener('click', function () {
+          var c = x.getAttribute('data-c'); closePop();
+          runCmd(function () { document.execCommand('foreColor', false, c ? '#' + c : '#' + DEFAULT_COLOR); });
+          document.getElementById('sw-color').style.background = c ? '#' + c : '#1b2a41';
+        }); });
+      });
+      else if (kind === 'hilite') openPop(b, swatchHtml(MARKS, 'No highlight'), function (pp) {
+        pp.querySelectorAll('[data-c]').forEach(function (x) { x.addEventListener('click', function () {
+          var c = x.getAttribute('data-c'); closePop();
+          runCmd(function () { document.execCommand('hiliteColor', false, c ? '#' + c : 'transparent'); });
+          if (c) document.getElementById('sw-hilite').style.background = '#' + c;
+        }); });
+      });
+      else if (kind === 'spacing') openPop(b,
+        '<div class="cap">Line spacing</div>' + ['1', '1.15', '1.5', '2'].map(function (v) { return '<button type="button" class="item" data-a="line:' + v + '">' + (v === '1' ? 'Single' : v) + '</button>'; }).join('') +
+        '<div class="cap">Space</div><button type="button" class="item" data-a="space_before:12">Add space before (12 pt)</button><button type="button" class="item" data-a="space_before:0">Remove space before</button>' +
+        '<button type="button" class="item" data-a="space_after:12">Add space after (12 pt)</button><button type="button" class="item" data-a="space_after:0">Remove space after</button>',
+        function (pp) { pp.querySelectorAll('[data-a]').forEach(function (x) { x.addEventListener('click', function () { var v = x.getAttribute('data-a').split(':'); closePop(); fmtPara(v[0], v[1]); }); }); });
+    });
+  });
+  document.addEventListener('mousedown', function (e) { if (!pop.hidden && !pop.contains(e.target) && !(e.target.closest && e.target.closest('[data-menu]'))) closePop(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closePop(); });
+
+  function setSel(sel, v) {
+    if (!v) return;
+    var found = false; for (var i = 0; i < sel.options.length; i++) if (sel.options[i].value === String(v)) { found = true; break; }
+    if (!found) { var o = document.createElement('option'); o.value = o.textContent = v; sel.appendChild(o); }
+    sel.value = String(v);
+  }
+  function syncBar() {
+    var s = window.getSelection(); if (!s || !s.anchorNode || !inPage(s.anchorNode)) return;
+    var p = paraOf(s.anchorNode); if (!p) return;
+    var el = s.anchorNode.nodeType === 3 ? s.anchorNode.parentElement : s.anchorNode;
+    try {
+      var st = styleOf(el, p);
+      setSel(document.getElementById('f-style'), (/^(Heading[123]|Title)$/.test(p.getAttribute('data-style') || '') ? p.getAttribute('data-style') : 'Normal'));
+      setSel(document.getElementById('f-font'), st.f); setSel(document.getElementById('f-size'), st.s);
+      var tog = { bold: st.b, italic: st.i, underline: st.u, strikeThrough: st.k, superscript: st.v === 'super', subscript: st.v === 'sub' };
+      sticky('[data-run]').forEach(function (b) { b.classList.toggle('on', !!tog[b.getAttribute('data-run')]); });
+      var al = getComputedStyle(p).textAlign; al = al === 'start' ? 'left' : al;
+      sticky('[data-fmt^="align:"]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-fmt') === 'align:' + al); });
+      sticky('[data-fmt="list:bullet"]').forEach(function (b) { b.classList.toggle('on', p.hasAttribute('data-label') && !/\d|[a-z]\./i.test(p.getAttribute('data-label'))); });
+      sticky('[data-fmt="list:number"]').forEach(function (b) { b.classList.toggle('on', p.hasAttribute('data-label') && /\d|[a-z]\.|[ivx]+\./i.test(p.getAttribute('data-label'))); });
+    } catch (e) {}
+  }
+  try {
+    var fo = sessionStorage.getItem('wp_focus_' + location.pathname);
+    if (fo) { sessionStorage.removeItem('wp_focus_' + location.pathname); fo = JSON.parse(fo); var tp = page.querySelector('.wp-p[data-path="' + fo.path + '"]'); if (tp && !LOCKED) setCaret(tp, fo.offset || 0); }
+  } catch (e) {}
 
   function structural(op) {
     if (!last) { setStatus('Click in the paper first', true); return; }

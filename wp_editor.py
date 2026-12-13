@@ -253,4 +253,79 @@ def op(doc_id):
     return jsonify(ok=ok, message=msg)
 
 
+def _changed(doc):
+    doc.uploaded_at = datetime.utcnow()
+    doc.reviewed_by_id = None
+    doc.reviewed_at = None
+    db.session.commit()
+
+
+def _docx_request(doc_id):
+    """(doc, data, error response) for the paragraph routes below."""
+    doc = _doc_or_404(doc_id)
+    bad = _check_writable(doc)
+    if bad:
+        return doc, None, bad
+    if _ext(doc) != "docx":
+        return doc, None, (jsonify(ok=False, message="Not available for Excel files."), 400)
+    return doc, request.get_json(silent=True) or {}, None
+
+
+@wpedit_bp.route("/<int:doc_id>/format", methods=["POST"])
+@login_required
+def fmt(doc_id):
+    """Paragraph formatting from the toolbar: style (Normal / Heading 1-3 / Title), alignment, bullets, numbering, indent, line spacing,
+    page break, clear formatting. Returns the redrawn paragraphs, or reload=true when other paragraphs (list numbers) are affected."""
+    doc, data, bad = _docx_request(doc_id)
+    if bad:
+        return bad
+    from docx import Document as DocxDocument
+    paths = [str(x) for x in (data.get("paths") or [])][:300]
+    d = DocxDocument(_path(doc))
+    ok, msg, reload = wp_docx.format_paragraphs(d, paths, data.get("action"), data.get("value"))
+    if not ok:
+        return jsonify(ok=False, message=msg)
+    paras = [] if reload else wp_docx.render_paragraphs(d, paths)
+    wp_docx.save_atomic(d, _path(doc))
+    _changed(doc)
+    return jsonify(ok=True, reload=reload, paras=paras)
+
+
+@wpedit_bp.route("/<int:doc_id>/split", methods=["POST"])
+@login_required
+def split(doc_id):
+    """Enter: split the paragraph at the caret. The page sends the formatted text before and after the caret."""
+    doc, data, bad = _docx_request(doc_id)
+    if bad:
+        return bad
+    from docx import Document as DocxDocument
+    d = DocxDocument(_path(doc))
+    path = str(data.get("path") or "")
+    ok, msg, info = wp_docx.split_paragraph(d, path, data.get("before"), data.get("after"))
+    if not ok:
+        return jsonify(ok=False, message=msg)
+    reload = bool(info.get("numbered"))
+    paras = [] if reload else wp_docx.render_paragraphs(d, [path, info["path"]])
+    wp_docx.save_atomic(d, _path(doc))
+    _changed(doc)
+    return jsonify(ok=True, reload=reload, new_path=info["path"], paras=paras)
+
+
+@wpedit_bp.route("/<int:doc_id>/merge", methods=["POST"])
+@login_required
+def merge(doc_id):
+    """Backspace at the start of a paragraph: join it to the one above (the page reloads, caret at the join)."""
+    doc, data, bad = _docx_request(doc_id)
+    if bad:
+        return bad
+    from docx import Document as DocxDocument
+    d = DocxDocument(_path(doc))
+    ok, msg, info = wp_docx.merge_paragraph(d, str(data.get("path") or ""))
+    if not ok:
+        return jsonify(ok=False, message=msg)
+    wp_docx.save_atomic(d, _path(doc))
+    _changed(doc)
+    return jsonify(ok=True, path=info["path"], offset=info["offset"])
+
+
 import wp_assist  # noqa: E402,F401  (the Claude side panel: routes /<doc_id>/assist)
