@@ -25,15 +25,25 @@
   .wp-status { margin-left: auto; font-size: 12px; color: #5b6573; }
   .wp-status.err { color: #b02a2a; font-weight: 600; }
   .wp-desk { background: #e9ecf1; padding: 22px 12px; border-radius: 8px; overflow-x: auto; }
-  .wp-page { background: #fff; margin: 0 auto; padding: 44px 48px 60px; box-shadow: 0 2px 12px rgba(0,0,0,.18); min-height: 700px; font-family: Calibri, Arial, sans-serif; font-size: 11pt; color: #111; box-sizing: content-box; }
+  .wp-page { background: #fff; margin: 0 auto; padding: {{ metrics.t|round|int }}px {{ metrics.r|round|int }}px {{ metrics.b|round|int }}px {{ metrics.l|round|int }}px; box-shadow: 0 2px 12px rgba(0,0,0,.18); min-height: {{ (metrics.h - metrics.t - metrics.b)|round|int }}px; font-family: Calibri, Arial, sans-serif; font-size: 11pt; color: #111; box-sizing: content-box; }
   .wp-p { tab-size: 48px; -moz-tab-size: 48px; outline: none; white-space: pre-wrap; word-wrap: break-word; min-height: 1.2em; border-radius: 2px; }
   .wp-p:hover { background: rgba(212, 175, 55, .07); }
   .wp-p:focus { background: rgba(212, 175, 55, .13); box-shadow: 0 0 0 1px rgba(212, 175, 55, .55); }
   .wp-p.ro, .wp-p[contenteditable=false] { background: none !important; box-shadow: none !important; }
   .wp-p[data-list] { position: relative; }
   .wp-p[data-label]::before { content: attr(data-label); position: absolute; left: var(--lab, 0px); white-space: nowrap; font-family: inherit; }
-  .wp-p[data-pb] { border-top: 1px dashed #9aa5b4 !important; margin-top: 16px !important; padding-top: 6px; }
-  .wp-p[data-pb]::after { content: "page break"; position: absolute; right: 0; top: -9px; font: 10px Arial, sans-serif; color: #7a8594; background: #fff; padding: 0 4px; }
+  .wp-page { position: relative; }
+  #wpoverlay { position: absolute; left: 0; top: 0; width: 100%; height: 0; pointer-events: none; z-index: 2; }
+  .pgmark { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed #8a97a8; }
+  .pgmark span { position: absolute; right: 10px; top: -9px; font: 11px Arial, sans-serif; color: #5b6573; background: #e9ecf1; padding: 0 8px; border-radius: 9px; }
+  .wp-p.toc { display: flex; align-items: baseline; white-space: normal; cursor: default; }
+  .wp-p.toc .tt { flex: 0 1 auto; }
+  .wp-p.toc .tl { flex: 1 1 auto; border-bottom: 1px dotted #444; margin: 0 4px; min-width: 16px; transform: translateY(-3px); }
+  .wp-p.toc .tp { flex: 0 0 auto; }
+  .wp-p.toc:hover { background: rgba(212, 175, 55, .12); }
+  .wp-pages { font-size: 12px; color: #5b6573; margin-left: 8px; }
+  .wp-bar button.save { border-color: #d4af37; background: #fbf2cf; font-weight: 600; }
+  .wp-bar button.stale::after { content: " \25CF"; color: #d9822b; }
   .wp-t { border-collapse: collapse; table-layout: fixed; margin: 4px 0; }
   .wp-t td { padding: 3px 6px; vertical-align: top; overflow-wrap: anywhere; }
   .wp-t td:focus-within { background: rgba(212, 175, 55, .05); }
@@ -66,6 +76,8 @@
   <a class="tb" href="{{ url_for('engagements.download_document', doc_id=doc.id) }}" title="Download this version as a Word file">Download .docx</a>
   <span class="sep"></span>
   <button type="button" id="b-claude" class="claude-btn" aria-pressed="false" title="Open or close Claude, the working paper assistant"><span class="cl-mark" aria-hidden="true">&#10043;</span>Claude</button>
+  <button type="button" id="b-save" class="save" title="Save now (Ctrl+S)">Save</button>
+  <span class="wp-pages" id="wppages"></span>
   <span class="wp-status" id="wpstatus">Opened - changes save automatically</span>
 </div>
 <div class="wp-bar" id="wpfmt">
@@ -102,6 +114,9 @@
   <button type="button" data-menu="tabs" title="Tab stops: line up labels and values in columns">Tabs</button>
   <span class="sep"></span>
   <button type="button" data-fmt="page_break:1" title="Start this paragraph on a new page (click again to remove)">Page break</button>
+  <span class="sep"></span>
+  <button type="button" data-menu="pagenum" title="Page numbers in the header or footer">Page numbers</button>
+  <button type="button" data-menu="toc" id="b-toc" title="Table of contents from the headings, with page numbers">Contents</button>
   <button type="button" data-fmt="clear:1" title="Clear formatting of the paragraph">Clear</button>
 </div>
 <div class="wp-pop" id="wppop" hidden></div>
@@ -122,7 +137,7 @@ window.__wpHooks = function (ctx) {
     }
     if (window.WPAI && window.WPAI.onSelect) window.WPAI.onSelect();
   });
-  function find(path) { return page.querySelector('.wp-p[data-path="' + String(path).replace(/"/g, '') + '"]'); }
+  function find(path) { return page.querySelector('.wp-p:not(.ro)[data-path="' + String(path).replace(/"/g, '') + '"]'); }
   window.WPAI = {
     kind: 'docx', locked: ctx.locked, assistUrl: ctx.assistUrl,
     selection: function () {
@@ -164,7 +179,7 @@ window.__wpHooks = function (ctx) {
 };
 </script>
 <div class="wp-split"><div class="wp-main">
-<div class="wp-desk"><div class="wp-page" id="wppage" style="width:{{ page_width|round|int }}px;">{{ body|safe }}</div></div>
+<div class="wp-desk"><div class="wp-page" id="wppage" style="width:{{ page_width|round|int }}px;" data-ph="{{ metrics.h }}" data-mt="{{ metrics.t }}" data-mb="{{ metrics.b }}" data-pn="{{ 1 if has_pagenum else 0 }}">{{ body|safe }}</div></div>
 </div>
 {% include 'wp_editor/_claude_panel.html' %}
 </div>
@@ -431,7 +446,7 @@ window.__wpHooks = function (ctx) {
     (list || []).forEach(function (it) {
       var holder = document.createElement('div'); holder.innerHTML = it.html;
       var neu = holder.firstElementChild; if (!neu) return;
-      var old = page.querySelector('.wp-p[data-path="' + it.path + '"]');
+      var old = page.querySelector('.wp-p:not(.ro)[data-path="' + it.path + '"]');
       if (old) { if (last === old) last = neu; old.replaceWith(neu); } else if (it.after) { it.after.after(neu); }
       first = first || neu;
     });
@@ -603,6 +618,26 @@ window.__wpHooks = function (ctx) {
             pp.querySelector('#tb-clear').addEventListener('click', function () { closePop(); fmtPara('tabs_clear', 1); });
           });
       }
+      else if (kind === 'pagenum') openPop(b,
+        '<div class="cap">Page numbers (real Word fields: they count the pages in Word and when printed)</div>' +
+        '<div>Position <select id="pn-pos"><option value="footer_center">Bottom, centre</option><option value="footer_right">Bottom, right</option><option value="footer_left">Bottom, left</option>' +
+        '<option value="header_right">Top, right</option><option value="header_center">Top, centre</option></select></div>' +
+        '<div style="margin:6px 0">Style <select id="pn-fmt"><option value="page">Page 3</option><option value="page_of">Page 3 of 12</option></select></div>' +
+        '<button type="button" class="item" id="pn-set">Add page numbers</button><button type="button" class="item" id="pn-del">Remove page numbers</button>',
+        function (pp) {
+          pp.querySelector('#pn-set').addEventListener('click', function () { var v = { action: 'set', pos: pp.querySelector('#pn-pos').value, fmt: pp.querySelector('#pn-fmt').value }; closePop(); docOp(PN_URL, v, 'Page numbers added'); });
+          pp.querySelector('#pn-del').addEventListener('click', function () { closePop(); docOp(PN_URL, { action: 'remove' }, 'Page numbers removed'); });
+        });
+      else if (kind === 'toc') openPop(b,
+        '<div class="cap">Table of contents from Heading 1, 2 and 3 paragraphs</div>' +
+        '<div>Levels <select id="tc-lv"><option value="3">Heading 1-3</option><option value="2">Heading 1-2</option><option value="1">Heading 1 only</option></select></div>' +
+        '<div style="margin:6px 0"><button type="button" class="item" id="tc-go">Insert / update contents</button></div>' +
+        '<button type="button" class="item" id="tc-del">Remove contents</button>' +
+        '<div class="cap" style="max-width:300px">A new table goes after the paragraph the cursor is in. Page numbers are worked out from the page view here; in Word, right-click the table and choose Update Field for Word\'s own count.</div>',
+        function (pp) {
+          pp.querySelector('#tc-go').addEventListener('click', function () { var lv = pp.querySelector('#tc-lv').value; closePop(); tocUpdate(lv, true); });
+          pp.querySelector('#tc-del').addEventListener('click', function () { closePop(); docOp(TOC_URL, { action: 'remove' }, 'Table of contents removed'); });
+        });
       else if (kind === 'spacing') openPop(b,
         '<div class="cap">Line spacing</div>' + ['1', '1.15', '1.5', '2'].map(function (v) { return '<button type="button" class="item" data-a="line:' + v + '">' + (v === '1' ? 'Single' : v) + '</button>'; }).join('') +
         '<div class="cap">Space</div><button type="button" class="item" data-a="space_before:12">Add space before (12 pt)</button><button type="button" class="item" data-a="space_before:0">Remove space before</button>' +
@@ -612,6 +647,90 @@ window.__wpHooks = function (ctx) {
   });
   document.addEventListener('mousedown', function (e) { if (!pop.hidden && !pop.contains(e.target) && !(e.target.closest && e.target.closest('[data-menu]'))) closePop(); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closePop(); });
+
+  /* ---------- Save button, pages, table of contents ---------- */
+  var PN_URL = {{ url_for('wpedit.pagenum', doc_id=doc.id)|tojson }}, TOC_URL = {{ url_for('wpedit.toc', doc_id=doc.id)|tojson }};
+  function manualSave() {
+    if (LOCKED) return;
+    setStatus('Saving...');
+    flush().then(function (ok) { if (ok !== false) setStatus('Saved ' + new Date().toLocaleTimeString()); });
+  }
+  document.getElementById('b-save').addEventListener('click', manualSave);
+  document.addEventListener('keydown', function (e) { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); manualSave(); } });
+
+  function docOp(url, body, okMsg) {          // an action that changes the file's structure: save first, run it, reload
+    if (LOCKED) return;
+    flush().then(function () { return post(url, body); }).then(function (j) {
+      if (!j.ok) { setStatus(j.message || 'Not done', true); return; }
+      rememberFocus((last && last.getAttribute('data-path')) || '', 0); location.reload();
+    }).catch(function () { setStatus('Could not do that - check your connection', true); });
+  }
+
+  var PG = { h: parseFloat(page.getAttribute('data-ph')) || 1123, mt: parseFloat(page.getAttribute('data-mt')) || 96, mb: parseFloat(page.getAttribute('data-mb')) || 96 };
+  PG.content = Math.max(PG.h - PG.mt - PG.mb, 300);
+  var overlay = document.createElement('div'); overlay.id = 'wpoverlay'; overlay.setAttribute('contenteditable', 'false'); page.appendChild(overlay);
+  window.WPPAGES = { total: 1, map: {} };
+  function paginate() {
+    var pr = page.getBoundingClientRect();
+    var blocks = Array.prototype.filter.call(page.children, function (c) { return c.classList.contains('wp-p') || c.classList.contains('wp-t'); });
+    overlay.innerHTML = '';
+    if (!blocks.length) return;
+    var y0 = blocks[0].getBoundingClientRect().top - pr.top, start = y0, n = 1, marks = [];
+    blocks.forEach(function (b) {
+      var r = b.getBoundingClientRect(), top = r.top - pr.top, bottom = r.bottom - pr.top;
+      if (b.hasAttribute('data-pb') && top > start + 6) { n++; start = top; marks.push({ y: top, n: n }); }
+      else {
+        while (top >= start + PG.content - 2) { start += PG.content; n++; marks.push({ y: start, n: n }); }
+        if (b.hasAttribute('data-heading') && top > start + 6 && top + r.height + 40 > start + PG.content) { n++; start = top; marks.push({ y: top, n: n }); }   // a heading is not left alone at the foot of a page
+      }
+      while (bottom > start + PG.content + 2) { start += PG.content; n++; marks.push({ y: start, n: n }); }
+    });
+    var starts = [y0]; marks.forEach(function (m) { starts.push(m.y); });
+    function pageAt(y) { var k = 1; for (var i = 1; i < starts.length; i++) if (y >= starts[i] - 2) k = i + 1; return k; }
+    marks.forEach(function (m) { var d = document.createElement('div'); d.className = 'pgmark'; d.style.top = m.y + 'px'; d.innerHTML = '<span>Page ' + m.n + '</span>'; overlay.appendChild(d); });
+    var map = {};
+    page.querySelectorAll('.wp-p[data-heading]:not(.ro)').forEach(function (h) { map[h.getAttribute('data-path')] = pageAt(h.getBoundingClientRect().top - pr.top + 1); });
+    window.WPPAGES = { total: n, map: map };
+    document.getElementById('wppages').textContent = n + (n === 1 ? ' page' : ' pages') + ' (as laid out here)';
+    markTocStale();
+  }
+  var pgTimer = null;
+  function schedulePaginate() { clearTimeout(pgTimer); pgTimer = setTimeout(function () { mo.disconnect(); try { paginate(); } finally { mo.observe(page, { childList: true, subtree: true, characterData: true }); } }, 350); }
+  var mo = new MutationObserver(function (recs) { if (recs.some(function (r) { return !overlay.contains(r.target); })) schedulePaginate(); });
+  mo.observe(page, { childList: true, subtree: true, characterData: true });
+  window.addEventListener('resize', schedulePaginate);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(schedulePaginate);
+  schedulePaginate();
+
+  function tocEntries() { return Array.prototype.slice.call(page.querySelectorAll('.wp-p.toc:not(.ro)')); }
+  function tocStale() {          // the page numbers in the table of contents no longer match the page view
+    var ents = tocEntries(); if (!ents.length) return false;
+    var lv = 1; ents.forEach(function (e) { lv = Math.max(lv, +e.getAttribute('data-toc') || 1); });
+    var heads = Array.prototype.slice.call(page.querySelectorAll('.wp-p[data-heading]:not(.ro)')).filter(function (h) { return +h.getAttribute('data-heading') <= lv; });
+    if (heads.length !== ents.length) return true;
+    return ents.some(function (e, i) { return String(window.WPPAGES.map[heads[i].getAttribute('data-path')]) !== e.querySelector('.tp').textContent.trim(); });
+  }
+  function markTocStale() { var b = document.getElementById('b-toc'); if (b) b.classList.toggle('stale', tocStale()); }
+  function tocUpdate(levels, andAgain) {
+    if (LOCKED) return;
+    paginate();
+    var at = last ? last.getAttribute('data-path') : null;
+    flush().then(function () { return post(TOC_URL, { action: 'update', levels: levels, pages: window.WPPAGES.map, at: at }); }).then(function (j) {
+      if (!j.ok) { setStatus(j.message || 'Not done', true); return; }
+      try { if (andAgain) sessionStorage.setItem('wp_toc_again_' + location.pathname, String(levels)); } catch (e) {}
+      rememberFocus('', 0); location.reload();
+    }).catch(function () { setStatus('Could not update - check your connection', true); });
+  }
+  page.addEventListener('click', function (e) {          // a click on a contents line goes to that heading
+    var t = e.target.closest && e.target.closest('.wp-p.toc'); if (!t) return;
+    var ents = tocEntries(), i = ents.indexOf(t), lv = 1; ents.forEach(function (x) { lv = Math.max(lv, +x.getAttribute('data-toc') || 1); });
+    var heads = Array.prototype.slice.call(page.querySelectorAll('.wp-p[data-heading]:not(.ro)')).filter(function (h) { return +h.getAttribute('data-heading') <= lv; });
+    if (heads[i]) heads[i].scrollIntoView({ block: 'start', behavior: 'smooth' });
+  });
+  try {                          // second pass after inserting a table of contents: it takes room itself, so the numbers are checked once more
+    var again = sessionStorage.getItem('wp_toc_again_' + location.pathname);
+    if (again) { sessionStorage.removeItem('wp_toc_again_' + location.pathname); setTimeout(function () { paginate(); if (tocStale()) tocUpdate(again, false); }, 700); }
+  } catch (e) {}
 
   function setSel(sel, v) {
     if (!v) return;
@@ -637,7 +756,7 @@ window.__wpHooks = function (ctx) {
   }
   try {
     var fo = sessionStorage.getItem('wp_focus_' + location.pathname);
-    if (fo) { sessionStorage.removeItem('wp_focus_' + location.pathname); fo = JSON.parse(fo); var tp = page.querySelector('.wp-p[data-path="' + fo.path + '"]'); if (tp && !LOCKED) setCaret(tp, fo.offset || 0); }
+    if (fo) { sessionStorage.removeItem('wp_focus_' + location.pathname); fo = JSON.parse(fo); var tp = page.querySelector('.wp-p:not(.ro)[data-path="' + fo.path + '"]'); if (tp && !LOCKED) setCaret(tp, fo.offset || 0); }
   } catch (e) {}
 
   function structural(op) {

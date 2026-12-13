@@ -391,35 +391,84 @@ def _end_notes_section(doc):
     brand.blank_page_header(sec)
 
 
+FIRM_ADDRESS_LINES = ("2nd Floor, Michael House,", "62 Nelson Mandela Avenue,", "Harare, Zimbabwe")   # FIRM_ADDRESS, set out as the lines of a postal address
+_DETAIL_CREAM = "FBF6E9"   # the light cream behind the first Client Details row
+
+
+def _address_lines(text):
+    """A one-line address set out as the lines of a postal address: one part per line, the last two parts (town, country) kept together.
+    Entries separated by ";" each start a new line, the separator staying at the end of the entry before it."""
+    lines = []
+    entries = [e.strip() for e in str(text or "").split(";") if e.strip()]
+    for ei, entry in enumerate(entries):
+        parts = [x.strip() for x in entry.split(",") if x.strip()]
+        if len(parts) > 2:
+            parts = parts[:-2] + [", ".join(parts[-2:])]
+        for pi, part in enumerate(parts):
+            last = pi == len(parts) - 1
+            if not last:
+                lines.append(part + ",")
+            else:
+                lines.append(part + (";" if ei < len(entries) - 1 else ""))
+    return lines
+
+
+def _client_details_table(doc, rows):
+    """The Client Details as a borderless two-column table: bold navy labels on the left, the values from a common position on the right,
+    the first row on a light cream band, generous space between rows. A value given as a list is set out on one line per item."""
+    width = brand.usable_width_in(doc)
+    label_w = round(width * 0.45, 2)
+    table = doc.add_table(rows=len(rows), cols=2)
+    table.autofit = False
+    brand._fixed_widths(table, (label_w, round(width - label_w, 2)))
+    brand.table_cell_margins(table, top=110, bottom=110, left=120, right=120)
+    for ri, (label, value) in enumerate(rows):
+        lcell, vcell = table.rows[ri].cells
+        for cell in (lcell, vcell):
+            brand.cell_borders(cell, top=("nil",), left=("nil",), bottom=("nil",), right=("nil",))
+            if ri == 0:
+                brand.shade(cell, _DETAIL_CREAM)
+        lp = lcell.paragraphs[0]
+        brand._tight(lp, before=0, after=0)
+        brand._run(lp, f"{label}:", size=10.5, bold=True, colour=brand.NAVY)
+        vp = vcell.paragraphs[0]
+        brand._tight(vp, before=0, after=0)
+        items = value if isinstance(value, (list, tuple)) else [value]
+        items = [str(i) for i in items if i not in (None, "")] or ["\u2014"]
+        for ii, item in enumerate(items):
+            r = brand._run(vp, item, size=10.5)
+            if ii < len(items) - 1:
+                r.add_break()
+    return table
+
+
 def _client_details_and_toc_page(doc, engagement, client_key_people, toc_sections):
     """Client Details (registered name, company number, registered address,
     directors, company secretary) and a Table of Contents, together on the
     page immediately after the cover page - the reader's first look at who
     the entity is and what the pack contains, before the letterhead/primary
-    statements that follow."""
+    statements that follow. The details are set out as a two-column table
+    (labels left, values from a common position), under a navy serif heading
+    with a gold rule."""
     client = engagement.client
     _add_heading(doc, "Client Details", level=1)
 
-    def detail_row(label, value):
-        p = doc.add_paragraph()
-        run = p.add_run(f"{label}: ")
-        run.bold = True
-        p.add_run(value or "—")
-
-    detail_row("Registered name", client.name if client else None)
-    detail_row("Company registration number", client.company_number if client else None)
-    detail_row("Jurisdiction of incorporation", fin.jurisdiction_text(client) if client else None)
-    detail_row("Registered address", client.address if client else None)
-    detail_row("Industry", client.industry if client else None)
-    detail_row("Nature of business and principal activities", fin.principal_activities_text(client) if client else None)
-    detail_row("Reporting period ended", _fmt_date(engagement.period_end))
-
     directors = [p for p in (client_key_people or []) if p.get("role") == "Director"]
     secretaries = [p for p in (client_key_people or []) if p.get("role") == "Company Secretary"]
-    detail_row("Director(s)", ", ".join(p["full_name"] for p in directors) if directors else None)
-    detail_row("Company Secretary", ", ".join(p["full_name"] for p in secretaries) if secretaries else None)
-    detail_row("Main bankers", "; ".join(fin.bankers_list(client)) if client else None)
-    detail_row("Auditors", f"{FIRM_NAME}, {FIRM_ADDRESS}")
+    bankers = fin.bankers_list(client) if client else []
+    _client_details_table(doc, [
+        ("Registered name", client.name if client else None),
+        ("Company registration number", client.company_number if client else None),
+        ("Jurisdiction of incorporation", fin.jurisdiction_text(client) if client else None),
+        ("Registered address", client.address if client else None),
+        ("Industry", client.industry if client else None),
+        ("Nature of business and principal activities", fin.principal_activities_text(client) if client else None),
+        ("Reporting period ended", _fmt_date(engagement.period_end)),
+        ("Director(s)", ", ".join(p["full_name"] for p in directors) if directors else None),
+        ("Company Secretary", ", ".join(p["full_name"] for p in secretaries) if secretaries else None),
+        ("Main bankers", _address_lines("; ".join(bankers)) if bankers else None),
+        ("Auditors", [FIRM_NAME + ","] + list(FIRM_ADDRESS_LINES)),
+    ])
 
     doc.add_paragraph()
     _add_heading(doc, "Table of Contents", level=1)

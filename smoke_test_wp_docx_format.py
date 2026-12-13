@@ -209,6 +209,47 @@ check(len(para(d, 2).find(qn("w:pPr")).find(qn("w:tabs"))) == 2, "nonsense tab s
 wp_docx.format_paragraphs(d, ["2"], "tabs_clear")
 check(para(d, 2).find(qn("w:pPr")).find(qn("w:tabs")) is None, "tab stops cleared")
 
+
+# ---- table of contents and page numbers
+d = Document()
+d.add_paragraph("Annual report", style="Title")
+d.add_heading("Introduction", 1); d.add_paragraph("body")
+d.add_heading("Scope", 2); d.add_heading("Findings", 1)
+ok, msg = wp_docx.build_toc(d, {"1": 1, "3": 2, "4": 5}, 3, at_path="0")
+d = reopen(d)
+txt = [wp_docx.para_text(p._p) for p in d.paragraphs]
+check(ok and txt[:5] == ["Annual report", "Table of Contents", "Introduction\t1", "Scope\t2", "Findings\t5"], "contents lines with the page numbers given: %s" % txt[:5])
+instr = [i.text for i in d.element.body.iter(qn("w:instrText"))]
+check(len(instr) == 1 and "TOC" in instr[0] and "1-3" in instr[0], "it is a real Word TOC field (Word can update it)")
+check(len(list(d.element.body.iter(qn("w:fldChar")))) == 3, "field begin / separate / end")
+bm = [b.get(qn("w:name")) for b in d.element.body.iter(qn("w:bookmarkStart"))]
+anchors = [h.get(qn("w:anchor")) for h in d.element.body.iter(qn("w:hyperlink"))]
+check(len(bm) == 3 and anchors == bm, "each line links to a bookmark on its heading")
+html, _ = wp_docx.render_page(d)
+check(html.count('data-toc=') == 3 and 'class="tp">5<' in html and html.count("data-heading=") == 3, "the page draws the contents lines and marks the headings")
+ok, msg = wp_docx.build_toc(d, {"5": 7, "8": 8}, 1)
+d = reopen(d)
+txt = [wp_docx.para_text(p._p) for p in d.paragraphs]
+check(ok and txt.count("Table of Contents") == 1 and [t for t in txt if "\t" in t] == ["Introduction\t7", "Findings\t8"], "rebuilding replaces the old contents (levels 1 only): %s" % [t for t in txt if "\t" in t])
+ok, msg = wp_docx.remove_toc(d)
+check(ok and not any("\t" in wp_docx.para_text(p._p) for p in d.paragraphs), "contents removed")
+d2 = Document(); d2.add_paragraph("plain")
+ok, msg = wp_docx.build_toc(d2, {}, 3)
+check(not ok and "No headings" in msg, "no headings: clear message, nothing inserted")
+ok, msg = wp_docx.set_page_numbers(d, "footer_right", "page_of")
+d = reopen(d)
+f = d.sections[0].footer
+check(ok and wp_docx.para_text(f.paragraphs[-1]._p) == "Page 1 of 1" and wp_docx.has_page_numbers(d), "page numbers 'Page X of Y' in the footer")
+instr = [i.text.strip() for i in f._element.iter(qn("w:instrText"))]
+check(instr == ["PAGE", "NUMPAGES"], "as PAGE and NUMPAGES fields: %s" % instr)
+wp_docx.set_page_numbers(d, "footer_left", "page")
+d = reopen(d)
+check(len([p for p in d.sections[0].footer.paragraphs if "Page" in wp_docx.para_text(p._p)]) == 1, "setting them again replaces, never doubles")
+ok, msg = wp_docx.remove_page_numbers(d)
+check(ok and not wp_docx.has_page_numbers(d), "page numbers removed")
+m = wp_docx.page_metrics(Document())
+check(m["w"] > 700 and m["h"] > 1000 and m["t"] > 50, "page size and margins read from the file: %s" % m)
+
 # ---- valid Word file (LibreOffice opens it) - skipped when it is not installed
 import shutil, subprocess
 if shutil.which("soffice"):

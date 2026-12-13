@@ -203,8 +203,10 @@ def edit(doc_id):
                   back=url_for("engagements.view_engagement", engagement_id=doc.engagement_id, tab="documents"))
     if _ext(doc) == "docx":
         from docx import Document as DocxDocument
-        body, width = wp_docx.render_page(DocxDocument(_path(doc)))
-        return render_template("wp_editor/docx.html", body=body, page_width=width, **common)
+        d = DocxDocument(_path(doc))
+        body, width = wp_docx.render_page(d)
+        return render_template("wp_editor/docx.html", body=body, page_width=width, metrics=wp_docx.page_metrics(d),
+                               has_pagenum=wp_docx.has_page_numbers(d), **common)
     model = wp_xlsx.sheet_model(_path(doc))
     return render_template("wp_editor/xlsx.html", model=model, **common)
 
@@ -347,6 +349,60 @@ def merge(doc_id):
         wp_docx.save_atomic(d, _path(doc))
     _changed(doc)
     return jsonify(ok=True, path=info["path"], offset=info["offset"])
+
+
+@wpedit_bp.route("/<int:doc_id>/toc", methods=["POST"])
+@login_required
+def toc(doc_id):
+    """Table of contents: insert / rebuild it from the Heading 1-3 paragraphs (the page view sends the page number of each heading), or remove it."""
+    doc, data, bad = _docx_request(doc_id)
+    if bad:
+        return bad
+    from docx import Document as DocxDocument
+    action = data.get("action")
+    pages = {}
+    for k, v in (data.get("pages") or {}).items():
+        try:
+            pages[str(k)] = max(1, min(int(v), 9999))
+        except (TypeError, ValueError):
+            pass
+    with _locked(_path(doc)):
+        d = DocxDocument(_path(doc))
+        if action == "remove":
+            ok, msg = wp_docx.remove_toc(d)
+        else:
+            try:
+                levels = int(data.get("levels") or 3)
+            except (TypeError, ValueError):
+                levels = 3
+            ok, msg = wp_docx.build_toc(d, pages, levels, data.get("at"))
+        if ok:
+            wp_docx.save_atomic(d, _path(doc))
+    if ok:
+        _changed(doc)
+    return jsonify(ok=ok, message=msg)
+
+
+@wpedit_bp.route("/<int:doc_id>/pagenum", methods=["POST"])
+@login_required
+def pagenum(doc_id):
+    """Page numbers in the header / footer (real Word fields), or removed again."""
+    doc, data, bad = _docx_request(doc_id)
+    if bad:
+        return bad
+    from docx import Document as DocxDocument
+    with _locked(_path(doc)):
+        d = DocxDocument(_path(doc))
+        if data.get("action") == "remove":
+            ok, msg = wp_docx.remove_page_numbers(d)
+        else:
+            fmt = "page_of" if data.get("fmt") == "page_of" else "page"
+            ok, msg = wp_docx.set_page_numbers(d, str(data.get("pos") or "footer_center"), fmt)
+        if ok:
+            wp_docx.save_atomic(d, _path(doc))
+    if ok:
+        _changed(doc)
+    return jsonify(ok=ok, message=msg)
 
 
 import wp_assist  # noqa: E402,F401  (the Claude side panel: routes /<doc_id>/assist)

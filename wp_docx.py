@@ -158,6 +158,19 @@ class _Styles:
             d.update(ppr_props(s.find(qn("w:pPr"))))
         return d
 
+    def name(self, style_id):
+        st = self.by_id.get(style_id)
+        n = st.find(qn("w:name")) if st is not None else None
+        return (n.get(qn("w:val")) or "").lower() if n is not None else ""
+
+    def outline(self, style_id):
+        out = None
+        for s_ in self.chain(style_id):
+            o = s_.find(qn("w:pPr") + "/" + qn("w:outlineLvl"))
+            if o is not None and (o.get(qn("w:val")) or "").isdigit():
+                out = int(o.get(qn("w:val")))
+        return out
+
     def numpr(self, style_id):
         """(numId, ilvl) a paragraph style carries, or None."""
         out = None
@@ -472,6 +485,23 @@ class _Ctx:
             sid = ppr.find(qn("w:pStyle")).get(qn("w:val"))
         return sid or self.styles.default_para_style
 
+    def heading_level(self, p):
+        """1-9 for a heading (style 'heading N' or an outline level), else None."""
+        sid = self.para_style_id(p)
+        m = re.fullmatch(r"heading (\d)", self.styles.name(sid))
+        if m:
+            return int(m.group(1))
+        ppr = p.find(qn("w:pPr"))
+        o = ppr.find(qn("w:outlineLvl")) if ppr is not None else None
+        if o is not None and (o.get(qn("w:val")) or "").isdigit():
+            return int(o.get(qn("w:val"))) + 1 if int(o.get(qn("w:val"))) < 9 else None
+        ol = self.styles.outline(sid)
+        return ol + 1 if ol is not None and ol < 9 else None
+
+    def toc_level(self, p):
+        m = re.fullmatch(r"toc (\d)", self.styles.name(self.para_style_id(p)))
+        return int(m.group(1)) if m else None
+
     def para_list(self, p):
         """(numId, ilvl) when the paragraph is a list item (numbering of its own or from its style), else None."""
         direct = _numpr(p.find(qn("w:pPr")))
@@ -586,7 +616,18 @@ def _para_html(ctx, p, path, in_table=False, part=None):
         css.append("color:" + base["color"])
     runs = para_runs(p)
     inner = "".join(_run_html(ctx, p, r, i, base, part) for i, r in enumerate(runs))
+    tl = None if ctx.in_hf else ctx.toc_level(p)
+    if tl and "\t" in para_text(p):
+        full = para_text(p)
+        left, right = full.rsplit("\t", 1)
+        css2 = [c for c in css if not c.startswith(("tab-size", "text-indent"))]
+        return (f'<div class="wp-p toc" contenteditable="false" data-path="{".".join(map(str, path))}" data-toc="{tl}" '
+                f'data-style="{html.escape(style_id or "", quote=True)}" style="{html.escape(";".join(css2), quote=True)}">'
+                f'<span class="tt">{html.escape(left.replace(chr(9), " "))}</span><span class="tl"></span><span class="tp">{html.escape(right)}</span></div>')
     marker = ""
+    hl = None if ctx.in_hf else ctx.heading_level(p)
+    if hl and hl <= 3:
+        marker += f' data-heading="{hl}"'
     if label is not None:
         marker += f' data-list="1" data-label="{html.escape(label, quote=True)}"'
         css.append("--lab:%.0fpx" % max((pp.get("ind_left") or 0) - (pp.get("ind_hanging") or 0), 0))
@@ -1322,6 +1363,344 @@ def render_paragraphs(doc, paths):
             if nl and ctx.num.level(*nl) is not None:
                 ctx.num.label(*nl)
     return out
+
+
+# ------------------------------------------------------------------ pages, page numbers, table of contents
+def page_metrics(doc):
+    """Page size and margins of the first section in screen pixels (96 per inch); A4 with 1 inch margins when the file does not say."""
+    def px(v, default):
+        try:
+            return float(v) / 914400.0 * 96
+        except (TypeError, ValueError):
+            return default
+    try:
+        sec = doc.sections[0]
+        m = {"w": px(sec.page_width, 794), "h": px(sec.page_height, 1123), "t": px(sec.top_margin, 96), "b": px(sec.bottom_margin, 96),
+             "l": px(sec.left_margin, 96), "r": px(sec.right_margin, 96)}
+    except Exception:
+        m = {"w": 794, "h": 1123, "t": 96, "b": 96, "l": 96, "r": 96}
+    return {k: round(v, 1) for k, v in m.items()}
+
+
+def _path_of(el):
+    path = []
+    while True:
+        parent = el.getparent()
+        if parent is None:
+            return None
+        if parent.tag == qn("w:body"):
+            return [_blocks(parent).index(el)] + path
+        if parent.tag == qn("w:tc"):
+            tr = parent.getparent()
+            tbl = tr.getparent()
+            path = [_rows(tbl).index(tr), _cells(tr).index(parent), _blocks(parent).index(el)] + path
+            el = tbl
+            continue
+        return None
+
+
+def _style_ensure(doc, style_id, name, ppr_xml, rpr_xml="", based="Normal"):
+    """The id of the paragraph style called `name` (the document's own when it has one, otherwise added)."""
+    root = doc.styles.element
+    for st in root.findall(qn("w:style")):
+        n = st.find(qn("w:name"))
+        if st.get(qn("w:type")) == "paragraph" and n is not None and (n.get(qn("w:val")) or "").lower() == name:
+            return st.get(qn("w:styleId"))
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+    root.append(parse_xml(f'<w:style {nsdecls("w")} w:type="paragraph" w:styleId="{style_id}"><w:name w:val="{name}"/><w:basedOn w:val="{based}"/>'
+                          f'<w:next w:val="Normal"/><w:uiPriority w:val="39"/><w:unhideWhenUsed/>'
+                          f'{("<w:pPr>" + ppr_xml + "</w:pPr>") if ppr_xml else ""}{("<w:rPr>" + rpr_xml + "</w:rPr>") if rpr_xml else ""}</w:style>'))
+    return style_id
+
+
+def _text_width_twips(doc):
+    try:
+        sec = doc.sections[0]
+        return max(2000, int((sec.page_width - sec.left_margin - sec.right_margin) / 635))
+    except Exception:
+        return 9026
+
+
+def _toc_paragraphs(doc):
+    """Top-level paragraphs that make up a table of contents already in the paper: [heading paragraph?] + TOC 1-9 entries."""
+    ctx = _Ctx(doc)
+    blocks = [b for b in _blocks(doc.element.body)]
+    first = None
+    for i, b in enumerate(blocks):
+        if b.tag == qn("w:p") and ctx.toc_level(b):
+            first = i
+            break
+    if first is None:
+        return []
+    last = first
+    while last + 1 < len(blocks) and blocks[last + 1].tag == qn("w:p") and ctx.toc_level(blocks[last + 1]):
+        last += 1
+    out = blocks[first:last + 1]
+    if first > 0 and blocks[first - 1].tag == qn("w:p"):
+        prev = blocks[first - 1]
+        sid = ctx.para_style_id(prev)
+        if "toc" in ctx.styles.name(sid) or para_text(prev).strip().lower() in ("table of contents", "contents"):
+            out.insert(0, prev)
+    return out
+
+
+def _run_xml(text, tab=False):
+    from docx.oxml import OxmlElement
+    r = OxmlElement("w:r")
+    if tab:
+        r.append(OxmlElement("w:tab"))
+    else:
+        set_run_text(r, text)
+    return r
+
+
+def _fld(kind):
+    from docx.oxml import OxmlElement
+    r = OxmlElement("w:r")
+    f = OxmlElement("w:fldChar")
+    f.set(qn("w:fldCharType"), kind)
+    r.append(f)
+    return r
+
+
+def build_toc(doc, pages, levels=3, at_path=None):
+    """Inserts (or rebuilds) a table of contents: one line per Heading 1-`levels` with its page number from `pages` ({path: page}, worked out by
+    the page view). It is a real Word TOC field, so Word can refresh it itself (right-click > Update Field). Returns (ok, message)."""
+    from docx.oxml import OxmlElement
+    levels = max(1, min(3, int(levels or 3)))
+    ctx = _Ctx(doc)
+    old_els = _toc_paragraphs(doc)                 # kept in a variable: element proxies must stay alive for id() to mean anything
+    old = set(id(x) for x in old_els)
+    heads = []
+    for p in doc.element.body.iter(qn("w:p")):
+        if id(p) in old:
+            continue
+        lv = ctx.heading_level(p)
+        txt = para_text(p).strip()
+        if lv and lv <= levels and txt:
+            path = _path_of(p)
+            if path is not None:
+                heads.append((p, lv, txt, ".".join(str(x) for x in path)))
+    if not heads:
+        return False, "No headings found. Give the section titles the Heading 1, 2 or 3 style first."
+    # bookmarks on the headings so each line can jump to its heading
+    ids = [int(b.get(qn("w:id"))) for b in doc.element.body.iter(qn("w:bookmarkStart")) if (b.get(qn("w:id")) or "").isdigit()]
+    nxt = max(ids) + 1 if ids else 1
+    names = []
+    for k, (p, lv, txt, ps) in enumerate(heads):
+        name = None
+        for b in p.findall(qn("w:bookmarkStart")):
+            if (b.get(qn("w:name")) or "").startswith("_Toc"):
+                name = b.get(qn("w:name"))
+        if name is None:
+            name = "_Toc%09d" % (100000000 + nxt)
+            bs, be = OxmlElement("w:bookmarkStart"), OxmlElement("w:bookmarkEnd")
+            for e in (bs, be):
+                e.set(qn("w:id"), str(nxt))
+            bs.set(qn("w:name"), name)
+            nxt += 1
+            ppr = p.find(qn("w:pPr"))
+            if ppr is not None:
+                ppr.addnext(bs)
+            else:
+                p.insert(0, bs)
+            p.append(be)
+        names.append(name)
+    width = _text_width_twips(doc)
+    navy = NAVY
+    head_id = _style_ensure(doc, "TOCHeading", "toc heading", '<w:keepNext/><w:spacing w:before="240" w:after="120"/>',
+                            f'<w:b/><w:bCs/><w:color w:val="{navy}"/><w:sz w:val="32"/><w:szCs w:val="32"/>')
+    tab_xml = f'<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="{width}"/></w:tabs>'
+    ids_ = {1: _style_ensure(doc, "TOC1", "toc 1", tab_xml + '<w:spacing w:before="60" w:after="60"/>', "<w:b/>"),
+            2: _style_ensure(doc, "TOC2", "toc 2", tab_xml + '<w:spacing w:after="40"/><w:ind w:left="220"/>'),
+            3: _style_ensure(doc, "TOC3", "toc 3", tab_xml + '<w:spacing w:after="40"/><w:ind w:left="440"/>')}
+    # where it goes
+    anchor, where = None, "after"
+    olds = old_els
+    if olds:
+        anchor = olds[0].getprevious()
+        where = "after" if anchor is not None else "first"
+        for o in olds:
+            o.getparent().remove(o)
+    elif at_path:
+        path = parse_path(at_path)
+        el = resolve(doc, path[:1]) if path else None
+        if el is not None:
+            anchor = el
+    body = doc.element.body
+    new = []
+    hp = OxmlElement("w:p")
+    hppr = OxmlElement("w:pPr")
+    st = OxmlElement("w:pStyle")
+    st.set(qn("w:val"), head_id)
+    hppr.append(st)
+    hp.append(hppr)
+    hp.append(_run_xml("Table of Contents"))
+    new.append(hp)
+    for k, ((p, lv, txt, ps), name) in enumerate(zip(heads, names)):
+        e = OxmlElement("w:p")
+        ppr = OxmlElement("w:pPr")
+        stl = OxmlElement("w:pStyle")
+        stl.set(qn("w:val"), ids_[min(lv, 3)])
+        ppr.append(stl)
+        e.append(ppr)
+        if k == 0:
+            e.append(_fld("begin"))
+            ins = OxmlElement("w:r")
+            it = OxmlElement("w:instrText")
+            it.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+            it.text = f' TOC \\o "1-{levels}" \\h \\z \\u '
+            ins.append(it)
+            e.append(ins)
+            e.append(_fld("separate"))
+        hl = OxmlElement("w:hyperlink")
+        hl.set(qn("w:anchor"), name)
+        hl.set(qn("w:history"), "1")
+        hl.append(_run_xml(txt))
+        hl.append(_run_xml("", tab=True))
+        try:
+            pg = int((pages or {}).get(ps) or 1)
+        except (TypeError, ValueError):
+            pg = 1
+        hl.append(_run_xml(str(max(pg, 1))))
+        e.append(hl)
+        if k == len(heads) - 1:
+            e.append(_fld("end"))
+        new.append(e)
+    if anchor is None:
+        first = next((c for c in body if c.tag in (qn("w:p"), qn("w:tbl"))), None)
+        for e in new:
+            if first is not None:
+                first.addprevious(e)
+            else:
+                body.insert(0, e)
+    else:
+        cur = anchor
+        for e in new:
+            cur.addnext(e)
+            cur = e
+    return True, "Table of contents updated with %d heading(s)." % len(heads)
+
+
+def remove_toc(doc):
+    olds = _toc_paragraphs(doc)
+    if not olds:
+        return False, "There is no table of contents in this paper."
+    for o in olds:
+        o.getparent().remove(o)
+    return True, "Table of contents removed."
+
+
+def _has_page_field(p):
+    for it in p.iter(qn("w:instrText")):
+        if (it.text or "").strip().upper().startswith(("PAGE", "NUMPAGES")):
+            return True
+    for fs in p.iter(qn("w:fldSimple")):
+        if (fs.get(qn("w:instr")) or "").strip().upper().startswith(("PAGE", "NUMPAGES")):
+            return True
+    return False
+
+
+def _field_runs(instr, shown="1"):
+    from docx.oxml import OxmlElement
+    runs = [_fld("begin")]
+    r = OxmlElement("w:r")
+    it = OxmlElement("w:instrText")
+    it.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    it.text = f" {instr} "
+    r.append(it)
+    runs += [r, _fld("separate"), _run_xml(shown), _fld("end")]
+    return runs
+
+
+def set_page_numbers(doc, pos="footer_center", fmt="page"):
+    """Page numbers in the header or footer of every section: 'Page 3' or 'Page 3 of 12', as real Word fields. Any page-number paragraph
+    already there is replaced; other header/footer text stays."""
+    from docx.oxml import OxmlElement
+    where, _, align = pos.partition("_")
+    if where not in ("header", "footer") or align not in ("left", "center", "right"):
+        return False, "Unknown position."
+    done = 0
+    for sec in doc.sections:
+        part = sec.header if where == "header" else sec.footer
+        other = sec.footer if where == "header" else sec.header
+        part.is_linked_to_previous = False
+        el = part._element
+        for p in list(el.iter(qn("w:p"))):
+            if _has_page_field(p):
+                if len(list(el.iter(qn("w:p")))) > 1:
+                    p.getparent().remove(p)
+                else:
+                    for c in list(p):
+                        if c.tag != qn("w:pPr"):
+                            p.remove(c)
+        # page numbers in the other place (header vs footer) are removed too so a paper has them once
+        if not other.is_linked_to_previous:
+            for p in list(other._element.iter(qn("w:p"))):
+                if _has_page_field(p):
+                    if len(list(other._element.iter(qn("w:p")))) > 1:
+                        p.getparent().remove(p)
+                    else:
+                        for c in list(p):
+                            if c.tag != qn("w:pPr"):
+                                p.remove(c)
+        target = None
+        for p in el.findall(qn("w:p")):
+            if not para_text(p).strip() and not _has_page_field(p) and p.find(".//" + qn("w:drawing")) is None:
+                target = p
+        if target is None:
+            target = OxmlElement("w:p")
+            el.append(target)
+        for c in list(target):
+            if c.tag != qn("w:pPr"):
+                target.remove(c)
+        ppr = target.find(qn("w:pPr"))
+        if ppr is None:
+            ppr = OxmlElement("w:pPr")
+            target.insert(0, ppr)
+        for x in ppr.findall(qn("w:jc")):
+            ppr.remove(x)
+        jc = OxmlElement("w:jc")
+        jc.set(qn("w:val"), align)
+        ppr.append(jc)
+        _sort_children(ppr, _PPR_ORDER)
+        target.append(_run_xml("Page "))
+        for r in _field_runs("PAGE"):
+            target.append(r)
+        if fmt == "page_of":
+            target.append(_run_xml(" of "))
+            for r in _field_runs("NUMPAGES"):
+                target.append(r)
+        done += 1
+    return True, "Page numbers added."
+
+
+def remove_page_numbers(doc):
+    n = 0
+    for sec in doc.sections:
+        for part in (sec.header, sec.footer):
+            if part.is_linked_to_previous:
+                continue
+            el = part._element
+            for p in list(el.iter(qn("w:p"))):
+                if _has_page_field(p):
+                    if len(list(el.iter(qn("w:p")))) > 1:
+                        p.getparent().remove(p)
+                    else:
+                        for c in list(p):
+                            if c.tag != qn("w:pPr"):
+                                p.remove(c)
+                    n += 1
+    return (True, "Page numbers removed.") if n else (False, "There are no page numbers in this paper.")
+
+
+def has_page_numbers(doc):
+    for sec in doc.sections:
+        for part in (sec.header, sec.footer):
+            if not part.is_linked_to_previous and any(_has_page_field(p) for p in part._element.iter(qn("w:p"))):
+                return True
+    return False
 
 
 # ------------------------------------------------------------------ Enter / Backspace: split and join paragraphs
