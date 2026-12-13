@@ -227,6 +227,15 @@ def view_engagement(engagement_id):
             "diff": diff, "ties_out": abs(diff) <= 0.01,
         }
 
+    # What the Notes propose for the computation (add-backs, deductions), the tax charge per the Income tax expense note against the
+    # computed charge, and the PPE note's additions / disposals / charge for checking the capital allowances.
+    income_tax_picks = _income_tax_picks(statements, income_tax_computation) if statements else None
+    if income_tax_picks and income_tax_picks.get("tax_note") and income_tax_result is not None:
+        tn = income_tax_picks["tax_note"]
+        tn["computed"] = income_tax_result["total_tax_charge"]
+        tn["diff"] = tn["current_tax"] - income_tax_result["total_tax_charge"]
+        tn["ties_out"] = abs(tn["diff"]) <= 1.0
+
     deferred_tax_computation = DeferredTaxComputation.query.filter_by(engagement_id=engagement_id).first()
     ppe_accounting_nbv = ppe_movement["total"]["closing_nbv"] if ppe_movement else (statements["totals"]["ppe"]["current"] if statements else None)
     deferred_tax_other_items = [
@@ -692,6 +701,7 @@ def view_engagement(engagement_id):
         income_tax_result=income_tax_result,
         income_tax_tb_current=income_tax_tb_current,
         income_tax_reconciliation=income_tax_reconciliation,
+        income_tax_picks=income_tax_picks,
         profit_before_tax=profit_before_tax,
         income_tax_item_types=INCOME_TAX_ITEM_TYPES,
         income_tax_item_type_labels=INCOME_TAX_ITEM_TYPE_LABELS,

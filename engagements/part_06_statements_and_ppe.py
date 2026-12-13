@@ -315,6 +315,67 @@ def delete_income_tax_line(line_id):
     return redirect(url_for("engagements.view_engagement", engagement_id=engagement.id, tab="income_tax"))
 
 
+NOTES_PICK_SOURCE = "notes_pick"   # IncomeTaxAdjustmentLine.source of a line proposed from the Notes (picking again replaces these only)
+
+
+def _income_tax_picks(statements, computation):
+    """What the Notes propose for the Income Tax Computation, with what is already on it. Items another schedule has posted (the
+    Capital Allowances schedule, the section 16(1) schedule) are not proposed a second time."""
+    existing = list(computation.items) if computation else []
+    skip = {}
+    if any(l.source == "cap_allow_engine" for l in existing):
+        skip["cap"] = "the Capital Allowances schedule is posted (it handles recoupment, scrapping and capital items)"
+    if any(l.source == "cap_allow_engine" and (l.description or "").startswith("Depreciation") for l in existing):
+        skip["dep"] = "the depreciation add-back is already posted from the Capital Allowances schedule"
+    if any(l.source == "s16_engine" for l in existing):
+        skip["s16"] = "the section 16(1) schedule is posted"
+    picks = fin.pick_tax_items_from_notes(statements.get("notes"), skip)
+    posted = [l for l in existing if l.source == NOTES_PICK_SOURCE]
+    have = sorted((l.item_type, l.description, round(l.amount or 0.0, 2)) for l in posted)
+    want = sorted((l["item_type"], l["description"], round(l["amount"], 2)) for l in picks["lines"])
+    picks["posted"] = posted
+    picks["stale"] = bool(posted) and have != want
+    return picks
+
+
+@engagements_bp.route("/<int:engagement_id>/income-tax/pick-from-notes", methods=["POST"])
+@login_required
+def pick_income_tax_from_notes(engagement_id):
+    engagement = Engagement.query.get_or_404(engagement_id)
+    _ensure_engagement_access(engagement)
+    back = redirect(url_for("engagements.view_engagement", engagement_id=engagement_id, tab="income_tax"))
+    trial_balance = TrialBalance.query.filter_by(engagement_id=engagement_id).first()
+    if not trial_balance or not trial_balance.lines:
+        flash("There is no trial balance yet, so there are no notes to pick from.", "danger")
+        return back
+    _, _, ppe_class_dicts, ppe_asset_dicts = _ppe_plain_data(engagement_id)
+    ppe_movement, ppe_policy_text = _ppe_movement_and_policy(ppe_class_dicts, ppe_asset_dicts, engagement.period_end, engagement.period_start)
+    statements = fin.build_all_statements(
+        trial_balance.lines, trial_balance.adjustments,
+        reporting_framework=engagement.reporting_framework, cash_flow_method=engagement.cash_flow_method,
+        ppe_movement=ppe_movement, ppe_policy_text=ppe_policy_text, whole_numbers=True,
+        asset_models=_asset_model_overrides(engagement_id),
+    )
+    record = _get_or_create_income_tax_computation(engagement_id)
+    picks = _income_tax_picks(statements, record)
+    for l in list(record.items):
+        if l.source == NOTES_PICK_SOURCE:
+            db.session.delete(l)
+    db.session.flush()
+    order = IncomeTaxAdjustmentLine.query.filter_by(computation_id=record.id).count()
+    for l in picks["lines"]:
+        db.session.add(IncomeTaxAdjustmentLine(computation_id=record.id, item_type=l["item_type"], description=l["description"],
+                                               amount=l["amount"], order=order, source=NOTES_PICK_SOURCE))
+        order += 1
+    # a changed computation has to be reviewed and signed again, as for any other edit of it
+    record.completed_by_id, record.completed_at = current_user.id, datetime.utcnow()
+    record.reviewed_by_id = record.reviewed_at = record.partner_signed_by_id = record.partner_signed_at = None
+    db.session.commit()
+    flash(f"{len(picks['lines'])} line(s) picked from the notes (any earlier picked lines were replaced). Review each one, then edit or delete what does not apply." if picks["lines"]
+          else "Nothing in the notes looks like an add-back or deduction this year.", "success")
+    return back
+
+
 @engagements_bp.route("/income-tax/<int:computation_id>/review", methods=["POST"])
 @login_required
 def review_income_tax_computation(computation_id):

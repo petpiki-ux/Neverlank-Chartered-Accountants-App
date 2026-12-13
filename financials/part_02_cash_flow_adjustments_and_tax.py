@@ -812,6 +812,82 @@ def build_income_tax_computation(profit_before_tax, lines, tax_loss_brought_forw
     }
 
 
+# What the Income Tax Computation can pick up from the Notes. Nothing here is a statement of the law: a note line whose NAME looks like
+# an item that usually needs a tax adjustment is PROPOSED as an add-back or deduction, with its note number, for the preparer to confirm,
+# edit or delete (see engagements.part_06 pick_income_tax_from_notes). The `group` says which other schedule normally owns the item, so a
+# line the Capital Allowances schedule or the section 16(1) schedule has already posted is not proposed a second time.
+import re as _re
+
+TAX_PICK_EXPENSE_RULES = [
+    # (kind, group, regex on the account name, label)
+    ("dep", "dep", r"deprec|amorti[sz]", "Depreciation and amortisation"),
+    ("impair", None, r"impair|write[- ]?down|written down", "Impairment / write-down"),
+    ("provision", None, r"provision|allowance for|expected credit|\becl\b|doubtful", "Provision / allowance (not deductible until incurred - review)"),
+    ("fine", "s16", r"\bfines?\b|penalt|surcharge", "Fines and penalties"),
+    ("entertain", "s16", r"entertain|hospitality", "Entertainment"),
+    ("donation", "s16", r"donation|charit|\bgifts?\b", "Donations (deductible only if approved and within limits - review)"),
+    ("disposal_loss", "cap", r"loss on (the )?(disposal|sale)", "Loss on disposal of assets (capital)"),
+    ("fx_loss", None, r"unreali[sz]ed", "Unrealised loss"),
+    ("fv_loss", None, r"revaluation (loss|deficit)|fair value (loss|adjustment)|loss on revaluation", "Revaluation / fair value loss (not realised)"),
+]
+TAX_PICK_INCOME_RULES = [
+    ("disposal_gain", "cap", r"(profit|gain) on (the )?(disposal|sale)", "Profit on disposal of assets (capital)"),
+    ("fx_gain", None, r"unreali[sz]ed", "Unrealised gain"),
+    ("fv_gain", None, r"revaluation (gain|surplus)|fair value (gain|adjustment)|gain on revaluation|gain on fair value|bargain purchase", "Revaluation / fair value gain (not realised)"),
+    ("dividend", None, r"dividend", "Dividend income (check whether exempt)"),
+]
+_TAX_PICK_EXPENSE_CODES = {"cost_of_sales", "distribution_costs", "admin_expenses", "depreciation_amortisation", "other_expenses", "finance_costs"}
+_TAX_PICK_INCOME_CODES = {"other_income"}
+
+
+def pick_tax_items_from_notes(notes, skip_groups=None):
+    """What the Income Tax Computation proposes to take from the Notes. `notes`: build_all_statements()["notes"]. `skip_groups`:
+    {group: reason} for an item type another schedule has already posted ("dep", "cap", "s16").
+
+    Returns {"lines": [{"item_type", "description", "amount", "note", "kind", "account"}], "skipped": [{"account", "note", "kind", "reason"}],
+    "tax_note": {...} | None (the Income tax expense note: current and deferred tax), "ppe": {...} | None (the PPE note's additions,
+    disposals and depreciation charge by asset class, for checking the capital allowance schedule)}. A row whose figure is a credit where
+    a debit is expected (a reversal) is proposed on the opposite side. Only the current year is read."""
+    skip_groups = dict(skip_groups or {})
+    lines, skipped, tax_note, ppe = [], [], None, None
+    for note in notes or []:
+        codes = set(note.get("codes") or [])
+        number = note.get("number")
+        if "income_tax_expense" in codes:
+            cur = [r for r in note.get("accounts", []) if not _is_nil(r.get("current"))]
+            deferred = sum(r["current"] for r in cur if _re.search(r"deferred", r.get("account_name") or "", _re.I))
+            total = sum(r["current"] for r in cur)
+            tax_note = {"number": number, "current_tax": total - deferred, "deferred_tax": deferred, "total": total,
+                        "rows": [{"name": r.get("account_name"), "amount": r["current"]} for r in cur]}
+        if note.get("movement_total") is not None and note.get("movement") is not None:
+            mt = note["movement_total"]
+            ppe = {"number": number, "additions": mt.get("additions", 0.0), "disposals_cost": mt.get("disposals_cost", 0.0), "charge": mt.get("charge", 0.0),
+                   "by_class": [{"class_name": r.get("class_name"), "additions": r.get("additions", 0.0), "disposals_cost": r.get("disposals_cost", 0.0),
+                                 "charge": r.get("charge", 0.0)} for r in note["movement"]]}
+        if codes and codes <= _TAX_PICK_EXPENSE_CODES:
+            rules, flip = TAX_PICK_EXPENSE_RULES, "addback"
+        elif codes and codes <= _TAX_PICK_INCOME_CODES:
+            rules, flip = TAX_PICK_INCOME_RULES, "deduction"
+        else:
+            continue
+        for row in note.get("accounts", []):
+            amount = row.get("current") or 0.0
+            if _is_nil(amount):
+                continue
+            name = (row.get("account_name") or "").strip()
+            for kind, group, pattern, label in rules:
+                if not _re.search(pattern, name, _re.I):
+                    continue
+                if group in skip_groups:
+                    skipped.append({"account": name, "note": number, "kind": kind, "reason": skip_groups[group]})
+                    break
+                item_type = flip if amount > 0 else ("deduction" if flip == "addback" else "addback")
+                lines.append({"item_type": item_type, "amount": round(abs(amount), 2), "note": number, "kind": kind, "account": name,
+                              "description": f"{name} - {label} (per Note {number})"[:200]})
+                break
+    return {"lines": lines, "skipped": skipped, "tax_note": tax_note, "ppe": ppe}
+
+
 def build_deferred_tax_computation(tax_rate_percent, ppe_accounting_nbv, ppe_tax_base, other_items, ppe_rows=None):
     """Nets every temporary difference into a single deferred tax asset/
     liability at `tax_rate_percent`. The PPE row (if both

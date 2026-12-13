@@ -577,7 +577,7 @@ def build_notes(lines, totals, ppe_movement=None, ppe_policy_text=None, raw_tota
         for code in codes:
             note_number_by_category[code] = number
         note = {
-            "number": number, "title": title, "policy": policy,
+            "number": number, "title": title, "policy": policy, "codes": list(codes),
             "accounts": account_rows, "total": {"current": cur, "prior": pri},
             # What the preparer wrote about an account ("Describe accounts in the notes"): printed as body text of the note, below the numbers.
             "descriptions": [{"name": r["account_name"], "text": r["description"]} for r in account_rows if (r.get("description") or "").strip()],

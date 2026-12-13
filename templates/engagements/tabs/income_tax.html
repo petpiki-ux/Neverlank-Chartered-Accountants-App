@@ -52,6 +52,72 @@
     <p class="muted" style="font-size:12.5px;margin-top:0;">Test this client's expenses against section 16(1), see the add-backs by clause with voucher references, and post them here as add-back lines. Lines posted that way are marked below and are replaced if you post again.</p>
     <a href="{{ url_for('prohibited.page', engagement_id=engagement.id) }}" class="btn gold small">Open the prohibited deductions schedule</a>
   </div>
+  {% if income_tax_picks %}
+  {% set pk = income_tax_picks %}
+  <div class="card" style="border-left:4px solid #b8923a;" id="it-notes-pick">
+    <h3 class="mt-0" style="font-size:14px;">Pick from the Notes</h3>
+    <p class="muted" style="font-size:12.5px;margin-top:0;">The notes to the financial statements are read for items that usually need a tax adjustment (depreciation, impairments, provisions, fines, entertainment, donations, unrealised and capital gains and losses, dividend income). They are only <strong>proposed</strong>: nothing is added until you press the button, and every line can then be edited or deleted. Whether an item is really disallowed or exempt is your judgement under the Act.</p>
+    {% if pk.lines %}
+    <table>
+      <thead><tr><th>Type</th><th>Item (note)</th><th class="text-right">Amount</th></tr></thead>
+      <tbody>
+      {% for l in pk.lines %}
+        <tr><td>{{ income_tax_item_type_labels[l.item_type] }}</td><td>{{ l.description }}</td><td class="text-right">{{ '{:,.2f}'.format(l.amount) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty-state">Nothing in this year's notes looks like an add-back or a deduction.</div>
+    {% endif %}
+    {% if pk.skipped %}
+    <p class="muted" style="font-size:12px;margin:8px 0 0;">Not proposed, because another schedule already carries them: {% for s in pk.skipped %}{{ s.account }} (Note {{ s.note }}){% if not loop.last %}, {% endif %}{% endfor %} - {{ pk.skipped|map(attribute='reason')|unique|join('; ') }}.</p>
+    {% endif %}
+    {% if pk.stale %}<p class="flash danger" style="margin-top:8px;">The notes have changed since these lines were picked. Press the button to refresh them.</p>{% endif %}
+    {% if pk.lines or pk.posted %}
+    <form method="post" action="{{ url_for('engagements.pick_income_tax_from_notes', engagement_id=engagement.id) }}" style="margin-top:8px;">
+      <button type="submit" class="btn gold small">{% if pk.posted %}Refresh the {{ pk.posted|length }} picked line(s) from the notes{% else %}Add these {{ pk.lines|length }} line(s) to the computation{% endif %}</button>
+      <span class="muted" style="font-size:11.5px;">Your own lines and the lines posted from the other schedules are not touched.</span>
+    </form>
+    {% endif %}
+
+    {% if pk.tax_note %}
+    {% set tn = pk.tax_note %}
+    <h4 style="font-size:13px;margin:14px 0 4px;">Tax charge per the Income tax expense note (Note {{ tn.number }})</h4>
+    <table>
+      <tbody>
+        <tr><td>Current tax per the note</td><td class="text-right">{{ '{:,.2f}'.format(tn.current_tax) }}</td></tr>
+        <tr><td>Deferred tax per the note</td><td class="text-right">{{ '{:,.2f}'.format(tn.deferred_tax) }}</td></tr>
+        <tr><td><strong>Income tax expense per the note</strong></td><td class="text-right"><strong>{{ '{:,.2f}'.format(tn.total) }}</strong></td></tr>
+        {% if tn.computed is defined %}
+        <tr><td>Current tax charge computed above</td><td class="text-right">{{ '{:,.2f}'.format(tn.computed) }}</td></tr>
+        <tr><td>{% if tn.ties_out %}Current tax in the note agrees to the computation.{% else %}<span style="color:#b02a2a;">Current tax in the note differs from the computation by {{ '{:,.2f}'.format(tn.diff) }} - the basis for a proposed adjustment to the note's trial balance line or to this computation (check the tax rate, losses and the lines above).</span>{% endif %}</td><td></td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+    {% endif %}
+
+    {% if pk.ppe %}
+    {% set pp = pk.ppe %}
+    <h4 style="font-size:13px;margin:14px 0 4px;">Capital allowances: what the PPE note (Note {{ pp.number }}) says</h4>
+    <table>
+      <thead><tr><th>Asset class</th><th class="text-right">Additions at cost</th><th class="text-right">Disposals at cost</th><th class="text-right">Depreciation charge</th></tr></thead>
+      <tbody>
+      {% for r in pp.by_class %}
+        <tr><td>{{ r.class_name }}</td><td class="text-right">{{ '{:,.0f}'.format(r.additions) }}</td><td class="text-right">{{ '{:,.0f}'.format(r.disposals_cost) }}</td><td class="text-right">{{ '{:,.0f}'.format(r.charge) }}</td></tr>
+      {% endfor %}
+        <tr><td><strong>Total</strong></td><td class="text-right"><strong>{{ '{:,.0f}'.format(pp.additions) }}</strong></td><td class="text-right"><strong>{{ '{:,.0f}'.format(pp.disposals_cost) }}</strong></td><td class="text-right"><strong>{{ '{:,.0f}'.format(pp.charge) }}</strong></td></tr>
+      </tbody>
+    </table>
+    {% set ca_posted_here = (income_tax_computation.items if income_tax_computation else [])|selectattr('source', 'equalto', 'cap_allow_engine')|list %}
+    <p class="muted" style="font-size:12.5px;margin:6px 0 0;">
+      {% if ca_posted_here %}The Capital Allowances schedule is posted to this computation. The register it works from is the one the PPE note is built from, so the additions and disposals above are the ones the allowances are worked on.
+      {% elif pp.additions or pp.disposals_cost %}The note shows additions of {{ '{:,.0f}'.format(pp.additions) }} and disposals of {{ '{:,.0f}'.format(pp.disposals_cost) }} at cost, but no capital allowances are posted to this computation yet. Work them in the Capital Allowances schedule and post them.
+      {% else %}The note shows no additions or disposals this year.{% endif %}
+      {% if not ca_posted_here and pp.charge %}Until then the depreciation charge of {{ '{:,.0f}'.format(pp.charge) }} is added back through the picked depreciation line.{% endif %}
+    </p>
+    {% endif %}
+  </div>
+  {% endif %}
   <div class="card">
     <h3 class="mt-0">Add-backs, deductions &amp; capital allowances</h3>
     {% if income_tax_computation and income_tax_computation.items %}
@@ -66,7 +132,7 @@
               {% for t in income_tax_item_types %}<option value="{{ t }}" {% if line.item_type==t %}selected{% endif %}>{{ income_tax_item_type_labels[t] }}</option>{% endfor %}
             </select>
           </td>
-          <td><input type="text" name="description" value="{{ line.description }}" style="width:100%;margin-bottom:0;">{% if line.source == 'cap_allow_engine' %}<div class="muted" style="font-size:11px;">Posted from the Capital Allowances schedule - posting again replaces it.</div>{% elif line.source == 's16_engine' %}<div class="muted" style="font-size:11px;">Posted from the section 16(1) schedule - posting again replaces it</div>{% endif %}</td>
+          <td><input type="text" name="description" value="{{ line.description }}" style="width:100%;margin-bottom:0;">{% if line.source == 'cap_allow_engine' %}<div class="muted" style="font-size:11px;">Posted from the Capital Allowances schedule - posting again replaces it.</div>{% elif line.source == 'notes_pick' %}<div class="muted" style="font-size:11px;">Picked from the notes - picking again replaces it. Edit or delete it if it does not apply.</div>{% elif line.source == 's16_engine' %}<div class="muted" style="font-size:11px;">Posted from the section 16(1) schedule - posting again replaces it</div>{% endif %}</td>
           <td><input type="number" step="0.01" name="amount" value="{{ line.amount }}" style="width:120px;margin-bottom:0;" class="text-right"></td>
           <td>
             <button type="submit" class="btn small secondary">Save</button>
