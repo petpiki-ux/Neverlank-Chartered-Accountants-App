@@ -107,9 +107,7 @@ def fy_start(end, ref_end):
 
 # ====================================================================== asset rules
 
-STARTER_NOTE = ("Starter rule: straight line over 4 years - 25% of cost a year from the year of purchase, nil tax value after 4 years, "
-                "worked from the date acquired. Passenger motor vehicles are limited to a cost of 10,000 (tick the asset, or it is read from the "
-                "description).")
+STARTER_NOTE = "Starter rule: straight line over 4 years (25% of cost a year from the year of purchase), nil after 4 years. Passenger cars: cost limited to 10,000."
 
 
 def default_rule(class_name):

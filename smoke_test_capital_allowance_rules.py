@@ -36,6 +36,8 @@ check("starter rule: straight line 25% for an ordinary class", d["method"] == "W
 check("starter rule: plant, vehicles and furniture are 25% too", all(ft.default_rule(n)["method"] == "WT_SL" and ft.default_rule(n)["wt"] == 25.0 for n in ("Plant and machinery", "Motor vehicles", "Furniture")))
 check("land and buildings keep their own rules", ft.default_rule("Land")["method"] == "NONE" and ft.default_rule("Buildings")["wt"] == 2.5)
 
+check("the starter note fits the 250-character note column", all(len(ft.default_rule(n)["note"]) <= 250 for n in ("Computers", "Plant", "Motor vehicles", "Land", "Buildings")))
+
 # ---- four years straight line, nil afterwards, automatic from the date
 for acq, want_tv in ((date(2025, 3, 1), 7500), (date(2024, 3, 1), 5000), (date(2023, 3, 1), 2500), (date(2022, 3, 1), 0), (date(2020, 6, 1), 0), (date(2018, 1, 5), 0)):
     r = cap([asset(10000, acq)])
