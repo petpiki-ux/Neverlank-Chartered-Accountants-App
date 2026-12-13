@@ -359,7 +359,7 @@
         <strong>{{ adj.reference or 'No reference' }}</strong>
         <span>{{ adj.description or '(no description)' }}</span>
         <span class="muted" style="font-size:12px;">{{ 'Prior year' if adj.is_prior_year else 'Current year' }} - Dr {{ '%.2f'|format(adj.total_debit) }} / Cr {{ '%.2f'|format(adj.total_credit) }}</span>
-        {% if not adj.is_balanced %}<span class="badge" style="background:#f8d7da;color:#b02a2a;">Out of balance</span>
+        {% if not adj.is_balanced %}<span class="badge" style="background:#f8d7da;color:#b02a2a;">Out of balance by {{ '{:,.2f}'.format((adj.total_debit - adj.total_credit)|abs) }} ({{ 'credit' if adj.total_debit > adj.total_credit else 'debit' }} needed)</span>
         {% elif adj_concluded %}<span class="badge status-Completed">Concluded</span>
         {% elif adj.is_reviewed %}<span class="badge status-Review">Reviewed - awaiting partner</span>
         {% else %}<span class="badge status-Review">Awaiting review</span>{% endif %}
@@ -404,7 +404,7 @@
         {% endfor %}
         </tbody>
       </table>
-      <p class="muted" style="font-size:11.5px;{% if not adj.is_balanced %}color:#b02a2a;{% endif %}">Total debit {{ '%.2f'|format(adj.total_debit) }}, total credit {{ '%.2f'|format(adj.total_credit) }}.{% if not adj.is_balanced %} Out of balance - debits must equal credits before this can be reviewed or signed off.{% else %} Balanced.{% endif %}</p>
+      <p class="muted" style="font-size:11.5px;{% if not adj.is_balanced %}color:#b02a2a;{% endif %}">Total debit {{ '%.2f'|format(adj.total_debit) }}, total credit {{ '%.2f'|format(adj.total_credit) }}.{% if not adj.is_balanced %} <strong>Out of balance by {{ '{:,.2f}'.format((adj.total_debit - adj.total_credit)|abs) }}</strong> - add a {{ 'credit' if adj.total_debit > adj.total_credit else 'debit' }} line of {{ '{:,.2f}'.format((adj.total_debit - adj.total_credit)|abs) }} (it is filled in below), or correct a line above. Debits must equal credits before this can be reviewed or signed off.{% else %} Balanced.{% endif %}</p>
       {% else %}
       <div class="empty-state">No lines yet - add at least one debit and one credit line below.</div>
       {% endif %}
@@ -422,8 +422,9 @@
             {% endfor %}
           </select>
         </div>
-        <div><label>Debit</label><input type="number" step="0.01" name="debit"></div>
-        <div><label>Credit</label><input type="number" step="0.01" name="credit"></div>
+        {% set adj_gap = (adj.total_debit - adj.total_credit) %}
+        <div><label>Debit</label><input type="number" step="0.01" name="debit"{% if adj.lines and adj_gap < -0.005 %} value="{{ '%.2f'|format(-adj_gap) }}"{% endif %}></div>
+        <div><label>Credit</label><input type="number" step="0.01" name="credit"{% if adj.lines and adj_gap > 0.005 %} value="{{ '%.2f'|format(adj_gap) }}"{% endif %}></div>
         <div><button type="submit" class="btn small gold" style="margin-bottom:14px;">Add line</button></div>
       </form>
 
