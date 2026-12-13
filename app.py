@@ -302,7 +302,7 @@ def _add_missing_columns():
         # adjustment also restates the current year's opening balances (see financials.apply_adjustments).
         "audit_adjustment": [("applies_to", "VARCHAR(10) DEFAULT 'current'"), ("carry_to_current", "BOOLEAN DEFAULT 1"), ("source_key", "VARCHAR(30)")],
         "ppe_asset_class": [("tb_aliases", "VARCHAR(400)")],
-        "ppe_asset": [("tax_disposed_on", "DATE"), ("tax_disposal_proceeds", "FLOAT"), ("opening_tax_value", "FLOAT")],
+        "ppe_asset": [("tax_disposed_on", "DATE"), ("tax_disposal_proceeds", "FLOAT"), ("opening_tax_value", "FLOAT"), ("passenger_vehicle", "BOOLEAN")],
         "message_recipient": [("recalled_at", "DATETIME"), ("deleted_at", "DATETIME")],
         "engagement": [
             ("subdivision", "VARCHAR(50)"), ("acceptance_required", "BOOLEAN DEFAULT 0"),

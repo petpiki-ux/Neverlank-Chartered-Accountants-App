@@ -823,6 +823,7 @@ TAX_PICK_EXPENSE_RULES = [
     ("dep", "dep", r"deprec|amorti[sz]", "Depreciation and amortisation"),
     ("impair", None, r"impair|write[- ]?down|written down", "Impairment / write-down"),
     ("provision", None, r"provision|allowance for|expected credit|\becl\b|doubtful", "Provision / allowance (not deductible until incurred - review)"),
+    ("imtt", None, r"\bimtt\b|intermediated money|money transfer tax|mobile money tax", "IMTT - intermediated money transfer tax (proposed as not deductible - review)"),
     ("fine", "s16", r"\bfines?\b|penalt|surcharge", "Fines and penalties"),
     ("entertain", "s16", r"entertain|hospitality", "Entertainment"),
     ("donation", "s16", r"donation|charit|\bgifts?\b", "Donations (deductible only if approved and within limits - review)"),

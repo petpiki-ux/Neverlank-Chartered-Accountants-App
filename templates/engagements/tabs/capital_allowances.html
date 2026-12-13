@@ -73,7 +73,7 @@
     <form method="post" action="{{ url_for('assetsched.save_all_ca_assets', engagement_id=engagement.id) }}" id="ca_form">
     <div style="display:flex;gap:8px;align-items:center;margin:6px 0;"><button type="submit" class="btn small gold">Save all</button> <button type="submit" formaction="{{ url_for('assetsched.delete_selected', engagement_id=engagement.id) }}" class="btn small danger" onclick="return confirm('Delete the ticked assets? They can be restored from Recently deleted.');">Delete selected</button><span class="muted" style="font-size:11.5px;">Saves every row in one go. Type 0, nil or - as the tax value for a NIL tax value; leave it blank to rebuild it from the cost and date acquired.</span></div>
     <table style="font-size:12px;">
-      <thead><tr><th><input type="checkbox" title="Tick all" onclick="var f=this.form;for(var i=0;i<f.elements.length;i++){if(f.elements[i].name==='sel')f.elements[i].checked=this.checked;}"></th><th>Code</th><th>Description</th><th>Class</th><th>Acquired</th><th>Cost</th><th>Tax value b/f</th><th>Depreciation in the accounts</th><th></th></tr></thead>
+      <thead><tr><th><input type="checkbox" title="Tick all" onclick="var f=this.form;for(var i=0;i<f.elements.length;i++){if(f.elements[i].name==='sel')f.elements[i].checked=this.checked;}"></th><th>Code</th><th>Description</th><th>Class</th><th>Acquired</th><th>Cost</th><th>Tax value b/f</th><th>Passenger car</th><th>Depreciation in the accounts</th><th></th></tr></thead>
       <tbody>
       {% for a in ca_assets %}
         <tr>
@@ -84,6 +84,7 @@
           <td><input type="date" name="f{{ a.id }}_date_acquired" value="{{ a.date_acquired.strftime('%Y-%m-%d') if a.date_acquired else '' }}" style="width:128px;margin-bottom:0;"></td>
           <td><input type="number" step="0.01" name="f{{ a.id }}_cost" value="{{ a.cost or 0 }}" style="width:95px;margin-bottom:0;"></td>
           <td><input type="text" inputmode="decimal" name="f{{ a.id }}_opening_tax_value" value="{{ a.opening_tax_value if a.opening_tax_value is not none else '' }}" placeholder="blank = rebuild" title="Type 0, nil or - for a NIL tax value" style="width:95px;margin-bottom:0;"></td>
+          <td><select name="f{{ a.id }}_passenger_vehicle" style="width:auto;margin-bottom:0;" title="A passenger motor vehicle costing more than the limit is treated as costing the limit. Auto reads the class and the description."><option value="" {% if a.passenger_vehicle is none %}selected{% endif %}>Auto</option><option value="1" {% if a.passenger_vehicle is true %}selected{% endif %}>Yes</option><option value="0" {% if a.passenger_vehicle is false %}selected{% endif %}>No</option></select></td>
           <td><input type="number" step="0.01" name="f{{ a.id }}_current_year_depreciation" value="{{ a.current_year_depreciation or 0 }}" style="width:95px;margin-bottom:0;"></td>
           <td>
             <button type="submit" name="only" value="{{ a.id }}" class="btn small secondary">Save</button>
@@ -105,6 +106,7 @@
       <div><label>Acquired</label><input type="date" name="date_acquired"></div>
       <div><label>Cost</label><input type="number" step="0.01" name="cost"></div>
       <div><label>Tax value b/f</label><input type="text" inputmode="decimal" name="opening_tax_value" placeholder="blank = rebuild; 0 or nil = nil"></div>
+      <div><label>Passenger car</label><select name="passenger_vehicle"><option value="">Auto</option><option value="1">Yes</option><option value="0">No</option></select></div>
       <div><label>Depreciation in the accounts</label><input type="number" step="0.01" name="current_year_depreciation"></div>
       <div><button type="submit" class="btn small gold" style="margin-bottom:14px;">Add asset</button></div>
     </form>
@@ -163,7 +165,7 @@
           <td>{{ r.asset_code or '' }} {{ r.description }}{% if r.disposed_on %}<div class="muted" style="font-size:11px;">Sold {{ r.disposed_on.strftime('%d %b %Y') }} for {{ '%.2f'|format(r.proceeds) }}</div>{% endif %}</td>
           <td>{{ r.class_name }}</td>
           <td>{{ ca_method_labels.get(r.method, r.method) }}</td>
-          <td class="text-right">{{ '%.2f'|format(r.cost) }}{% if r.capped %}<div class="muted" style="font-size:11px;">capped at {{ '%.2f'|format(r.tax_cost) }}</div>{% endif %}</td>
+          <td class="text-right">{{ '%.2f'|format(r.cost) }}{% if r.capped %}<div class="muted" style="font-size:11px;">{% if r.passenger %}passenger vehicle: {% endif %}limited to {{ '%.2f'|format(r.tax_cost) }}</div>{% endif %}</td>
           <td class="text-right">{{ '%.2f'|format(r.opening) }}{% if r.carried %}<div class="muted" style="font-size:11px;">entered</div>{% endif %}</td>
           <td class="text-right">{{ '%.2f'|format(r.additions) }}</td>
           <td class="text-right">{{ '%.2f'|format(-r.disposed_tv) }}</td>

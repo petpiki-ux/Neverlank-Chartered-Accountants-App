@@ -120,8 +120,8 @@ with app.app_context():
     M.post(f"/engagements/{T}/capital-allowances/assets/{ids['A6']}/disposal", data={"tax_disposed_on": "2026-03-01", "tax_disposal_proceeds": "380"})
     page(M, T, "capital_allowances")   # opening the tab creates a starter rule for each class
     rules = {r.asset_class.name: r for r in EngagementTaxAssetRule.query.filter_by(engagement_id=T).all()}
-    check(rules["Computers"].method == "WT_SL" and rules["Computers"].wt_rate_percent == 25 and rules["Plant and machinery"].method == "SIA" and rules["Land"].method == "NONE",
-          "starter rules by class name (computers 25% wear and tear, plant SIA, land none)")
+    check(rules["Computers"].method == "WT_SL" and rules["Computers"].wt_rate_percent == 25 and rules["Plant and machinery"].method == "WT_SL" and rules["Plant and machinery"].wt_rate_percent == 25 and rules["Land"].method == "NONE",
+          "starter rules by class name (computers and plant 25% a year over 4 years, land none)")
     check(not any(r.verified for r in rules.values()), "...all starting not verified")
     import engagement_tax
     ctx = engagement_tax.capital_allowance_context(db.session.get(Engagement, T))
@@ -129,7 +129,7 @@ with app.app_context():
     rows = {r["asset_code"]: r for r in res["rows"]}
     check(near(rows["A1"]["allowance"], 250) and near(rows["A1"]["closing"], 750), "laptop: 25% of cost in its first year, tax value 750")
     check(near(rows["A2"]["opening"], 600) and near(rows["A2"]["allowance"], 200) and near(rows["A2"]["closing"], 400), "old PC: second year 200 on an opening tax value of 600")
-    check(near(rows["A3"]["allowance"], 2500) and near(rows["A3"]["closing"], 7500), "machine: special initial allowance 25% of 10,000")
+    check(near(rows["A3"]["allowance"], 2500) and near(rows["A3"]["closing"], 7500), "machine: 25% of 10,000 in its first year")
     check(near(rows["A4"]["allowance"], 0) and near(rows["A4"]["closing"], 50000), "land: no allowance, tax value stays at cost")
     check(near(rows["A5"]["scrapping"], 200) and near(rows["A5"]["recoupment"], 0) and near(rows["A5"]["closing"], 0), "printer sold below its tax value (300): scrapping allowance 200")
     check(near(rows["A6"]["recoupment"], 80) and near(rows["A6"]["scrapping"], 0), "van sold above its tax value (300) for 380: recoupment 80")

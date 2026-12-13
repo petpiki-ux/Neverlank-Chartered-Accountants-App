@@ -973,6 +973,9 @@ class PPEAsset(db.Model):
     # 2024 when the period ends 31 Dec 2025). Blank means "work it out from the date acquired and cost"; a figure here is used as
     # the opening tax value instead - see firm_tax.simulate_asset.
     opening_tax_value = db.Column(db.Float)
+    # A passenger motor vehicle, whose cost for capital allowances is limited (firm_tax.PASSENGER_VEHICLE_CAP). None = decide from the
+    # asset class and the description (firm_tax.is_passenger_vehicle); True / False = the preparer's own tick.
+    passenger_vehicle = db.Column(db.Boolean)
     order = db.Column(db.Integer, default=0)
 
     engagement = db.relationship(

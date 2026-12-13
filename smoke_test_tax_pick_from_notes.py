@@ -16,7 +16,7 @@ lines = [
     L("retained_earnings", "Retained earnings", 0, 100000),
     L("revenue", "Sales", 0, 800000),
     L("admin_expenses", "Salaries", 300000), L("admin_expenses", "Fines and penalties", 2500), L("admin_expenses", "Entertainment", 4000),
-    L("admin_expenses", "Provision for bad debts", 6000), L("admin_expenses", "Donations", 1000),
+    L("admin_expenses", "Provision for bad debts", 6000), L("admin_expenses", "Donations", 1000), L("admin_expenses", "IMTT charges", 3500), L("admin_expenses", "Bank charges", 800),
     L("depreciation_amortisation", "Depreciation", 50000),
     L("other_expenses", "Loss on disposal of vehicle", 3000),
     L("other_expenses", "Unrealised exchange loss", 1200),
@@ -33,11 +33,12 @@ check("notes carry their category codes", all("codes" in n for n in notes))
 pick = pick_tax_items_from_notes(notes)
 by = {l["account"]: l for l in pick["lines"]}
 for acct, typ, amt in [("Depreciation", "addback", 50000), ("Fines and penalties", "addback", 2500), ("Entertainment", "addback", 4000),
-                       ("Provision for bad debts", "addback", 6000), ("Donations", "addback", 1000), ("Loss on disposal of vehicle", "addback", 3000),
+                       ("Provision for bad debts", "addback", 6000), ("Donations", "addback", 1000), ("IMTT charges", "addback", 3500), ("Loss on disposal of vehicle", "addback", 3000),
                        ("Unrealised exchange loss", "addback", 1200), ("Profit on disposal of equipment", "deduction", 7000),
                        ("Dividends received", "deduction", 2000)]:
     check(f"{acct}: {typ} {amt}", acct in by and by[acct]["item_type"] == typ and abs(by[acct]["amount"] - amt) < 1)
-check("salaries and sundry income are not picked", "Salaries" not in by and "Sundry income" not in by)
+check("salaries, bank charges and sundry income are not picked", "Salaries" not in by and "Sundry income" not in by and "Bank charges" not in by)
+check("IMTT is its own line naming the note", "IMTT" in by["IMTT charges"]["description"] and "Note" in by["IMTT charges"]["description"])
 check("each line names its note", all(f"Note {l['note']}" in l["description"] for l in pick["lines"]))
 tn = pick["tax_note"]
 check("tax note: current 30,000 and deferred 5,000", tn and abs(tn["current_tax"] - 30000) < 1 and abs(tn["deferred_tax"] - 5000) < 1 and abs(tn["total"] - 35000) < 1)

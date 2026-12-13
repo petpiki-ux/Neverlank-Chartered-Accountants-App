@@ -249,12 +249,13 @@ def source_assets(src):
         partial = (a.disposal_cost or 0.0) > TOL
         tax_value = None
         if not partial and src.period_end and (a.date_acquired or a.opening_tax_value is not None):
-            sim = firm_tax.simulate_asset(et.asset_dict(a, as_at), rule_dicts.get(a.asset_class_id) or firm_tax.rule_dict(None), src.period_end, src.period_end)
+            sim = firm_tax.simulate_asset(dict(et.asset_dict(a, as_at), class_name=(class_by_id.get(a.asset_class_id).name if class_by_id.get(a.asset_class_id) else None)),
+                                          rule_dicts.get(a.asset_class_id) or firm_tax.rule_dict(None), src.period_end, src.period_end)
             if sim and sim[-1]["fy_end"] == src.period_end:
                 tax_value = r2(sim[-1]["closing"])
         cls = class_by_id.get(a.asset_class_id)
         out.append({"asset_code": a.asset_code, "description": a.description, "date_acquired": a.date_acquired, "cost": r2(remaining),
-                    "acc": r2(acc), "tax_value": tax_value, "partial": partial, "order": a.order,
+                    "acc": r2(acc), "tax_value": tax_value, "partial": partial, "order": a.order, "passenger_vehicle": a.passenger_vehicle,
                     "class_name": cls.name if cls else None, "class": cls})
     return out, sold
 
@@ -369,7 +370,7 @@ def apply_assets(target, plan):
                 cls.tb_aliases, cls.order = src_cls.tb_aliases, src_cls.order
         db.session.add(PPEAsset(engagement_id=target.id, asset_class_id=cls.id if cls else None, asset_code=r["asset_code"], description=r["description"],
                                 date_acquired=r["date_acquired"], cost=r["cost"], opening_accumulated_depreciation=r["acc"], current_year_depreciation=0.0,
-                                disposal_cost=0.0, disposal_accumulated_depreciation=0.0, opening_tax_value=r["tax_value"], order=base + (r["order"] or 0) + added))
+                                disposal_cost=0.0, disposal_accumulated_depreciation=0.0, opening_tax_value=r["tax_value"], passenger_vehicle=r.get("passenger_vehicle"), order=base + (r["order"] or 0) + added))
         added += 1
     return added
 

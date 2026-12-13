@@ -35,6 +35,58 @@ def r2(v):
     return round(float(v or 0.0), 2)
 
 
+# The firm's standing capital allowance rules (the preparer may still change a class's rule, which then needs verifying again):
+#  * allowances are given over 4 years, straight line (25% of cost a year from the year of purchase), so an asset bought more than
+#    4 years before the year end has a NIL tax value, whatever tax value b/f was typed in (see allowances_used_up_by);
+#  * a passenger motor vehicle costing more than PASSENGER_VEHICLE_CAP is treated as costing that much.
+ALLOWANCE_YEARS = 4
+STARTER_WT_PERCENT = 100.0 / ALLOWANCE_YEARS
+PASSENGER_VEHICLE_CAP = 10000.0
+_PASSENGER_WORDS = r"\b(passenger|sedan|saloon|hatchback|station ?wagon|suv|crossover|coupe|convertible|motor ?cars?|cars?)\b"
+_NOT_PASSENGER_WORDS = r"\b(truck|trucks|lorry|lorries|pick-?ups?|bakkies?|bakkie|vans?|buses|bus|tractors?|trailers?|commercial|goods|tipper|double ?cab|single ?cab|haulage|forklift|motor ?cycles?|motorbikes?)\b"
+
+
+def is_passenger_vehicle(asset, class_name=None):
+    """Is this a passenger motor vehicle? The asset's own tick (`passenger_vehicle` True / False) decides; with none, the class name and the
+    description are read: passenger / sedan / saloon / hatchback / SUV / motor car and so on, unless they also say truck, pick-up, van,
+    bus, tractor, trailer or commercial. A plain "Motor vehicles" class is not taken as passenger."""
+    flag = asset.get("passenger_vehicle")
+    if flag is not None:
+        return bool(flag)
+    import re
+    text = f"{class_name or ''} {asset.get('description') or ''}".lower()
+    return bool(re.search(_PASSENGER_WORDS, text)) and not re.search(_NOT_PASSENGER_WORDS, text)
+
+
+def allowances_used_up_by(acq, rule, ref_end, as_at):
+    """True when an asset bought on `acq` has had all its allowances by the fiscal year end `as_at`, because its rule gives them within
+    ALLOWANCE_YEARS years (straight line at 25% or more, or a special initial allowance that adds up to the whole cost within its years):
+    the fiscal year of purchase and the next three are the four years, so such an asset's tax value is nil from the fourth year end on."""
+    method = rule.get("method")
+    if method == "WT_SL":
+        years = (100.0 / rule["wt"]) if (rule.get("wt") or 0) > 0 else None
+    elif method == "SIA":
+        pct, n = rule.get("sia") or 0.0, int(rule.get("sia_years") or 0)
+        years = n if pct * n >= 100.0 - 1e-9 else None
+    else:
+        years = None
+    if years is None or years > ALLOWANCE_YEARS + 1e-9:
+        return False
+    first = fy_end_on_or_after(acq, ref_end)
+    return as_at.year >= first.year + int(-(-years // 1)) - 1
+
+
+def tax_cost(asset, rule, class_name=None):
+    """The cost the allowances are worked on: the cost, limited by the class rule's cost cap, and for a passenger motor vehicle by
+    PASSENGER_VEHICLE_CAP."""
+    cost = float(asset.get("cost") or 0.0)
+    if rule.get("cap"):
+        cost = min(cost, rule["cap"])
+    if is_passenger_vehicle(asset, class_name):
+        cost = min(cost, PASSENGER_VEHICLE_CAP)
+    return cost
+
+
 # ====================================================================== fiscal years
 
 def fy_end(ref_end, year):
@@ -55,6 +107,11 @@ def fy_start(end, ref_end):
 
 # ====================================================================== asset rules
 
+STARTER_NOTE = ("Starter rule: straight line over 4 years - 25% of cost a year from the year of purchase, nil tax value after 4 years, "
+                "worked from the date acquired. Passenger motor vehicles are limited to a cost of 10,000 (tick the asset, or it is read from the "
+                "description).")
+
+
 def default_rule(class_name):
     """Starter treatment by class name; the Partner edits it and marks it verified."""
     n = (class_name or "").lower()
@@ -62,25 +119,33 @@ def default_rule(class_name):
         return dict(method="NONE", wt=0.0, note="Land and work in progress: no capital allowance")
     if "building" in n:
         return dict(method="WT_SL", wt=2.5, note="Commercial building: 2.5% of cost a year (Fourth Schedule para 6(1)(a)); industrial buildings and farm improvements are 5% (para 6(1)(b)). Check the building qualifies")
-    if any(w in n for w in ("plant", "machinery")):
-        return dict(method="SIA", wt=0.0, note="Starter rule: special initial allowance")
-    if "vehicle" in n:
-        return dict(method="WT_SL", wt=20.0, note="Starter rule; enter the passenger vehicle cost cap if one applies")
-    if "computer" in n:
-        return dict(method="WT_SL", wt=25.0, note="Starter rule")
-    if "furniture" in n:
-        return dict(method="WT_SL", wt=10.0, note="Starter rule")
-    return dict(method="WT_SL", wt=10.0, note="Starter rule")
+    return dict(method="WT_SL", wt=STARTER_WT_PERCENT, note=STARTER_NOTE)
+
+
+def refresh_starter_rule(rule, class_name):
+    """Brings a rule that is still an unverified STARTER (nobody has edited or verified it) to the current starter treatment. Returns True
+    when it changed. A rule the Partner verified, or whose note was rewritten, is never touched."""
+    if rule.verified or not (rule.note or "").startswith("Starter rule") or rule.method == "NONE":
+        return False
+    want = default_rule(class_name)
+    if want["method"] == "NONE":
+        return False
+    changed = (rule.method != want["method"] or (rule.wt_rate_percent or 0.0) != want["wt"] or rule.note != want["note"])
+    if changed:
+        rule.method, rule.wt_rate_percent, rule.note = want["method"], want["wt"], want["note"]
+    return changed
 
 
 def ensure_rules():
     """One rule per asset class (created on first use with the starter treatment)."""
-    have = {r.asset_class_id for r in FirmTaxAssetRule.query.all()}
+    existing = {r.asset_class_id: r for r in FirmTaxAssetRule.query.all()}
     added = False
     for c in FirmAssetClass.query.all():
-        if c.id not in have:
+        if c.id not in existing:
             d = default_rule(c.name)
             db.session.add(FirmTaxAssetRule(asset_class_id=c.id, method=d["method"], wt_rate_percent=d["wt"], note=d["note"]))
+            added = True
+        elif refresh_starter_rule(existing[c.id], c.name):
             added = True
     if added:
         db.session.commit()
@@ -104,8 +169,7 @@ def category_rules():
 def simulate_asset(asset, rule, ref_end, target_end):
     """Year-by-year tax value of one asset from its fiscal year of acquisition to the fiscal year ending target_end.
     Each row: fy_end, opening, additions, allowance, recoupment, scrapping, closing."""
-    cost = float(asset.get("cost") or 0.0)
-    tcost = min(cost, rule["cap"]) if rule.get("cap") else cost
+    tcost = tax_cost(asset, rule, asset.get("class_name"))
     acq, disp = asset.get("date_acquired"), asset.get("disposed_on")
     disp_fy = fy_end_on_or_after(disp, ref_end) if disp else None
     method = rule["method"]
@@ -119,6 +183,8 @@ def simulate_asset(asset, rule, ref_end, target_end):
         carried = False                          # asking about a year before the one entered: rebuild it from the purchase
     if carried:
         tv = float(opening_tv)
+        if acq is not None and allowances_used_up_by(acq, rule, ref_end, opening_as_at):
+            tv = 0.0                             # bought more than 4 years before: whatever was typed in, its tax value is NIL
         k = 10 ** 6 if acq is None else max((opening_as_at.year - fy_end_on_or_after(acq, ref_end).year) + 1, 1)
         fy = fy_end(ref_end, opening_as_at.year + 1) if target_end > opening_as_at else opening_as_at
         if target_end == opening_as_at:          # the balance itself: nothing worked for this year
@@ -172,15 +238,17 @@ def capital_allowances(assets, classes, rules, target_end, ref_end=None):
     rows = []
     for a in assets:
         rule = rules.get(a.get("asset_class_id")) or rule_dict(None)
+        cname = (cls_by_id.get(a.get("asset_class_id")) or {}).get("name", "Unclassified")
+        a = dict(a, class_name=cname)
+        passenger = is_passenger_vehicle(a, cname)
         sim = simulate_asset(a, rule, ref_end, target_end)
         if not sim or sim[-1]["fy_end"] != target_end:
             continue
         last = sim[-1]
-        cname = (cls_by_id.get(a.get("asset_class_id")) or {}).get("name", "Unclassified")
         rows.append({
             "asset_code": a.get("asset_code"), "description": a.get("description"), "class_name": cname,
             "class_id": a.get("asset_class_id"), "method": rule["method"], "cost": float(a.get("cost") or 0.0),
-            "tax_cost": min(float(a.get("cost") or 0.0), rule["cap"]) if rule.get("cap") else float(a.get("cost") or 0.0),
+            "tax_cost": tax_cost(a, rule, cname), "passenger": passenger,
             "date_acquired": a.get("date_acquired"), "disposed_on": a.get("disposed_on"),
             "disposed": bool(last.get("disposed")),
             "proceeds": float(a.get("disposal_proceeds") or 0.0) if last.get("disposed") else 0.0,
@@ -188,7 +256,7 @@ def capital_allowances(assets, classes, rules, target_end, ref_end=None):
             "disposed_tv": (last["opening"] + last["additions"]) if last.get("disposed") else 0.0,
             "opening": last["opening"], "additions": last["additions"], "allowance": last["allowance"],
             "recoupment": last["recoupment"], "scrapping": last["scrapping"], "closing": last["closing"],
-            "capped": bool(rule.get("cap")) and float(a.get("cost") or 0.0) > rule["cap"],
+            "capped": tax_cost(a, rule, cname) < float(a.get("cost") or 0.0) - 0.005,
         })
     keys = ("opening", "additions", "allowance", "recoupment", "scrapping", "closing", "cost", "tax_cost", "proceeds", "disposed_tv")
     total = {k: 0.0 for k in keys}

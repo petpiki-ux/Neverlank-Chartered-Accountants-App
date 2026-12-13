@@ -93,6 +93,8 @@ def ensure_rules(engagement):
             db.session.add(rule)
             have[c.id] = rule
             added = True
+        elif firm_tax.refresh_starter_rule(have[c.id], c.name):
+            added = True
     if added:
         db.session.commit()
     return classes, have
@@ -111,6 +113,7 @@ def asset_dict(a, as_at):
         "date_acquired": a.date_acquired, "cost": a.cost or 0.0, "disposed_on": a.tax_disposed_on,
         "disposal_proceeds": a.tax_disposal_proceeds or 0.0, "id": a.id,
         "opening_tax_value": a.opening_tax_value, "opening_as_at": as_at if a.opening_tax_value is not None else None,
+        "passenger_vehicle": getattr(a, "passenger_vehicle", None),
     }
 
 

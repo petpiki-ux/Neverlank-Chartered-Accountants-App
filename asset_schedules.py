@@ -277,7 +277,7 @@ def import_opening_from_tb(engagement_id):
 # ---------------------------------------------------------------------------------------------------- undoing a deletion
 
 _SNAP_FIELDS = ("asset_class_id", "asset_code", "description", "cost", "opening_accumulated_depreciation", "current_year_depreciation",
-                "disposal_cost", "disposal_accumulated_depreciation", "tax_disposal_proceeds", "opening_tax_value", "order")
+                "disposal_cost", "disposal_accumulated_depreciation", "tax_disposal_proceeds", "opening_tax_value", "passenger_vehicle", "order")
 _SNAP_DATES = ("date_acquired", "tax_disposed_on")
 
 
@@ -582,7 +582,13 @@ def save_addition(engagement_id, asset_id):
 
 OPENING_FIELDS = ("asset_code", "description", "asset_class_id", "date_acquired", "cost", "opening_accumulated_depreciation", "opening_tax_value")
 ADDITION_FIELDS = ("asset_code", "description", "asset_class_id", "date_acquired", "cost", "current_year_depreciation")
-CA_FIELDS = ("asset_code", "description", "asset_class_id", "date_acquired", "cost", "opening_tax_value", "current_year_depreciation")
+CA_FIELDS = ("asset_code", "description", "asset_class_id", "date_acquired", "cost", "opening_tax_value", "current_year_depreciation", "passenger_vehicle")
+
+
+def passenger_choice(v):
+    """The 'Passenger motor vehicle' select: "" = decide from the class and description (None), "1" = yes, "0" = no."""
+    v = ("" if v is None else str(v)).strip()
+    return True if v == "1" else (False if v == "0" else None)
 
 
 def _row_fields(form, asset_id, names):
@@ -705,6 +711,8 @@ def save_all_ca_assets(engagement_id):
             a.opening_tax_value = _tax_value(f.get("opening_tax_value"))
         if "current_year_depreciation" in f:
             a.current_year_depreciation = _num(f.get("current_year_depreciation")) or 0.0
+        if "passenger_vehicle" in f:
+            a.passenger_vehicle = passenger_choice(f.get("passenger_vehicle"))
         saved += 1
     db.session.commit()
     flash(f"{saved} asset(s) saved." if saved else "Nothing was changed.", "success" if saved else "info")

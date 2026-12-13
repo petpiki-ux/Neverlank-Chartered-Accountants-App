@@ -724,6 +724,7 @@ def add_ppe_asset(engagement_id):
         disposal_cost=_parse_float(request.form.get("disposal_cost")) or 0.0,
         disposal_accumulated_depreciation=_parse_float(request.form.get("disposal_accumulated_depreciation")) or 0.0,
         opening_tax_value=_asset_tax_value(request.form.get("opening_tax_value")),
+        passenger_vehicle={"1": True, "0": False}.get((request.form.get("passenger_vehicle") or "").strip()),
         order=order,
     ))
     db.session.commit()
