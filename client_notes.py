@@ -88,6 +88,14 @@ def _production_layout(note, headers):
     return {"headers": headers, "lines": lines, "check": False}, title
 
 
+def _drop_nil_rows(lines):
+    """Leaves out a plain figure line (Opening Balance, Shareholder Funding ...) that shows nothing in either year: both figures nil (or not
+    known). Headings, rules, gaps and the closing totals are never dropped."""
+    def nil(v):
+        return v is None or abs(v) < 0.5
+    return [l for l in lines if not (l.get("style") == "row" and nil(l.get("cur")) and nil(l.get("pri")))]
+
+
 def _loan_lines(loans, openings):
     """Rows of the Shareholder Loans note. One loan account: Opening Balance, Shareholder Funding, closing. Several (one account per
     shareholder): a block per shareholder, then the total of all of them. A line is {"label", "cur", "pri", "style"}, style one of
@@ -121,7 +129,7 @@ def _loan_lines(loans, openings):
         lines.append({"label": "Opening Balance", "cur": tot["open_c"], "pri": tot["open_p"] if tot["p_known"] else None, "style": "row"})
         lines.append({"label": "Shareholder Funding", "cur": tot["fund_c"], "pri": tot["fund_p"] if tot["p_known"] else None, "style": "row"})
         lines.append({"label": "", "cur": tot["close_c"], "pri": tot["close_p"], "style": "total"})
-    return lines
+    return _drop_nil_rows(lines)
 
 
 def attach_client_notes(statements, engagement, prior_opening="lookup"):

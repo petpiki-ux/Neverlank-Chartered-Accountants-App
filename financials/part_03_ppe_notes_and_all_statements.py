@@ -569,6 +569,8 @@ def build_notes(lines, totals, ppe_movement=None, ppe_policy_text=None, raw_tota
             account_rows = [r for r in account_rows if not (_is_nil(r["current"]) and _is_nil(r["prior"]))]
         if raw_totals is not None:
             _round_note_rows(account_rows, codes, raw_totals, cur, pri)
+        # A line with nothing in either year is not shown. Checked again here because whole-number rounding can turn a few cents into a nil line.
+        account_rows = [r for r in account_rows if not (_is_nil(r["current"]) and _is_nil(r["prior"]))]
 
         number = next_number
         next_number += 1
@@ -584,7 +586,8 @@ def build_notes(lines, totals, ppe_movement=None, ppe_policy_text=None, raw_tota
         if has_register:
             reg_total = ppe_movement["total"]
             note["accounts"] = []
-            note["movement"] = ppe_movement["by_class"]
+            # an asset class with nothing in it in either year (every figure nil) is left out of the schedule
+            note["movement"] = [r for r in ppe_movement["by_class"] if any(not _is_nil(r.get(k)) for k in _PPE_MOVEMENT_KEYS)]
             note["movement_total"] = reg_total
             if ppe_movement.get("revaluation_note"):
                 note["revaluation_note"] = reserve_movement_with_adjustments(ppe_movement["revaluation_note"], adjustments, whole_numbers=raw_totals is not None, totals=totals)
