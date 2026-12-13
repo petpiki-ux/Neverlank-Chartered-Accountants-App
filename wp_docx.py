@@ -261,6 +261,18 @@ def ppr_props(ppr):
         d["list"] = not (nid is not None and nid.get(qn("w:val")) == "0")
     if ppr.find(qn("w:pageBreakBefore")) is not None and _val(ppr.find(qn("w:pageBreakBefore"))):
         d["pb"] = True
+    tb = ppr.find(qn("w:tabs"))
+    if tb is not None:
+        stops = []
+        for t in tb.findall(qn("w:tab")):
+            kind = t.get(qn("w:val")) or "left"
+            try:
+                pos = int(t.get(qn("w:pos"))) * _PX_PER_TWIP
+            except (TypeError, ValueError):
+                continue
+            if kind != "clear":
+                stops.append((pos, kind))
+        d["tabs"] = sorted(stops)
     return d
 
 
@@ -556,6 +568,11 @@ def _para_html(ctx, p, path, in_table=False, part=None):
     css.append("margin:%.0fpx 0 %.0fpx" % (0 if in_table else pp.get("sp_before", 0), 2 if in_table else max(pp.get("sp_after", 0), 2)))
     if pp.get("line"):
         css.append("line-height:%.2f" % max(pp["line"], 1.0))
+    stops = [x for x in (pp.get("tabs") or []) if x[1] in ("left", "start", "num", "decimal", "center", "right", "end")]
+    if stops:
+        # the page can only draw evenly spaced stops: the first stop, measured from where the text starts (after the indent)
+        gap = stops[0][0] - (pp.get("ind_left") or 0)
+        css.append("tab-size:%.0fpx" % (abs(gap) if abs(gap) >= 8 else max(pp.get("ind_left") or 0, 48)))
     if pp.get("bg"):
         css.append("background:" + pp["bg"])
     for side, v in (pp.get("borders") or {}).items():
@@ -1069,6 +1086,30 @@ def _strip_runs_fmt(p, tags):
                 rpr.remove(x)
 
 
+def _tab_after_label(p):
+    """'Registered name: Penanel' -> 'Registered name:<tab>Penanel' (only when the paragraph has no tab yet and a label with a colon)."""
+    runs = para_runs(p)
+    texts = [_run_text(r) for r in runs]
+    full = "".join(texts)
+    if "\t" in full:
+        return False
+    m = re.search(r":( +)", full[:120])
+    if not m or m.end() >= len(full):
+        return False
+    start, end = m.start(1), m.end(1)
+    pos = 0
+    for r, t in zip(runs, texts):
+        a, b = pos, pos + len(t)
+        pos = b
+        lo, hi = max(start, a), min(end, b)
+        if lo >= hi:
+            continue
+        new = t[:lo - a] + ("\t" if a <= start < b else "") + t[hi - a:]
+        if r.find(".//" + qn("w:drawing")) is None:
+            set_run_text(r, new)
+    return True
+
+
 def _apply_one(doc, ctx, p, action, value):
     from docx.oxml import OxmlElement
     reload = False
@@ -1177,6 +1218,42 @@ def _apply_one(doc, ctx, p, action, value):
         attrs = {k: sp.get(qn(k)) for k in ("w:before", "w:after", "w:line", "w:lineRule") if sp is not None and sp.get(qn(k)) is not None}
         attrs["w:before" if action == "space_before" else "w:after"] = int(round(pt * 20))
         _ppr_set(p, "w:spacing", attrs)
+    elif action == "tabstop":
+        stops = []
+        for part in str(value or "").split(","):
+            try:
+                inch, kind = part.strip().split(":")
+                inch = float(inch)
+            except ValueError:
+                continue
+            if kind in ("left", "right", "center", "decimal") and 0.1 <= inch <= 12:
+                stops.append((int(round(inch * 1440)), kind))
+        if not stops:
+            return False
+        _ppr_set(p, "w:tabs")
+        tabs = _ppr(p).find(qn("w:tabs"))
+        for pos, kind in sorted(stops)[:6]:
+            t = OxmlElement("w:tab")
+            t.set(qn("w:val"), kind)
+            t.set(qn("w:pos"), str(pos))
+            tabs.append(t)
+    elif action == "tabs_clear":
+        _ppr_set(p, "w:tabs", remove=True)
+    elif action == "column":
+        try:
+            inch = float(value)
+        except (TypeError, ValueError):
+            return False
+        if not 0.3 <= inch <= 8:
+            return False
+        twips = int(round(inch * 1440))
+        _ppr_set(p, "w:tabs")
+        t = OxmlElement("w:tab")
+        t.set(qn("w:val"), "left")
+        t.set(qn("w:pos"), str(twips))
+        _ppr(p).find(qn("w:tabs")).append(t)
+        _ppr_set(p, "w:ind", {"w:left": twips, "w:hanging": twips})      # wrapped lines line up with the values
+        _tab_after_label(p)
     elif action == "page_break":
         ppr = p.find(qn("w:pPr"))
         on = ppr is not None and ppr.find(qn("w:pageBreakBefore")) is not None
@@ -1211,7 +1288,7 @@ def format_paragraphs(doc, paths, action, value=None):
         if p is None or p.tag != qn("w:p"):
             continue
         r = _apply_one(doc, ctx, p, action, value)
-        if r is False and action not in ("style", "align", "list", "indent", "line", "space_before", "space_after", "page_break", "clear"):
+        if r is False and action not in ("style", "align", "list", "indent", "line", "space_before", "space_after", "page_break", "clear", "tabstop", "tabs_clear", "column"):
             return False, "Unknown action.", False
         done += 1
         reload = reload or bool(r)

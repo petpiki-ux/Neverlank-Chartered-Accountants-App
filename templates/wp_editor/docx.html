@@ -26,7 +26,7 @@
   .wp-status.err { color: #b02a2a; font-weight: 600; }
   .wp-desk { background: #e9ecf1; padding: 22px 12px; border-radius: 8px; overflow-x: auto; }
   .wp-page { background: #fff; margin: 0 auto; padding: 44px 48px 60px; box-shadow: 0 2px 12px rgba(0,0,0,.18); min-height: 700px; font-family: Calibri, Arial, sans-serif; font-size: 11pt; color: #111; box-sizing: content-box; }
-  .wp-p { outline: none; white-space: pre-wrap; word-wrap: break-word; min-height: 1.2em; border-radius: 2px; }
+  .wp-p { tab-size: 48px; -moz-tab-size: 48px; outline: none; white-space: pre-wrap; word-wrap: break-word; min-height: 1.2em; border-radius: 2px; }
   .wp-p:hover { background: rgba(212, 175, 55, .07); }
   .wp-p:focus { background: rgba(212, 175, 55, .13); box-shadow: 0 0 0 1px rgba(212, 175, 55, .55); }
   .wp-p.ro, .wp-p[contenteditable=false] { background: none !important; box-shadow: none !important; }
@@ -99,6 +99,7 @@
   <button type="button" data-fmt="indent:-1" title="Decrease indent (Shift+Tab in a list)">&#8676;</button>
   <button type="button" data-fmt="indent:1" title="Increase indent (Tab in a list)">&#8677;</button>
   <button type="button" data-menu="spacing" title="Line and paragraph spacing">&#8597;&#8801;</button>
+  <button type="button" data-menu="tabs" title="Tab stops: line up labels and values in columns">Tabs</button>
   <span class="sep"></span>
   <button type="button" data-fmt="page_break:1" title="Start this paragraph on a new page (click again to remove)">Page break</button>
   <button type="button" data-fmt="clear:1" title="Clear formatting of the paragraph">Clear</button>
@@ -302,6 +303,12 @@ window.__wpHooks = function (ctx) {
     if (e.key === 'Tab') {
       e.preventDefault();
       if (p.hasAttribute('data-label')) { fmtPara('indent', e.shiftKey ? -1 : 1); return; }
+      if (!p.closest('td')) {                                   // outside a table Tab types a real tab, as in Word (inside a cell it moves to the next cell)
+        if (!e.shiftKey) document.execCommand('insertText', false, '\t');
+        else { var sl = window.getSelection(); if (sl.rangeCount && sl.isCollapsed) { var rg = sl.getRangeAt(0), nd = rg.startContainer;
+          if (nd.nodeType === 3 && rg.startOffset > 0 && nd.nodeValue.charAt(rg.startOffset - 1) === '\t') { rg.setStart(nd, rg.startOffset - 1); sl.removeAllRanges(); sl.addRange(rg); document.execCommand('delete'); } } }
+        return;
+      }
       var all = Array.prototype.slice.call(page.querySelectorAll('.wp-p[contenteditable=true]'));
       var i = all.indexOf(p), nx = all[i + (e.shiftKey ? -1 : 1)];
       if (nx) { nx.focus(); var r = document.createRange(); r.selectNodeContents(nx); var s = window.getSelection(); s.removeAllRanges(); s.addRange(r); }
@@ -356,6 +363,28 @@ window.__wpHooks = function (ctx) {
     r.collapse(true);
     var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
     last = p;
+  }
+  function pointAt(p, off) {         // the DOM position of the off-th character of a paragraph
+    var count = 0, res = null;
+    (function walk(n) {
+      n.childNodes.forEach(function (c) {
+        if (res) return;
+        if (c.nodeType === 3) { var L = c.nodeValue.length; if (count + L >= off) res = [c, off - count]; else count += L; }
+        else if (c.nodeName === 'BR') count++;
+        else if (c.nodeType === 1 && !c.classList.contains('pic')) walk(c);
+      });
+    })(p);
+    return res;
+  }
+  function labelWidthInches() {        // widest "Label:" among the selected paragraphs, plus a little room
+    var best = 0;
+    selectedParas().forEach(function (p) {
+      var t = plainText(p), i = t.indexOf(':'); if (i < 1 || i > 90) return;
+      var a = pointAt(p, 0), b = pointAt(p, i + 1); if (!a || !b) return;
+      var r = document.createRange(); r.setStart(a[0], a[1]); r.setEnd(b[0], b[1]);
+      var w = r.getBoundingClientRect().width / 96; if (w > best) best = w;
+    });
+    return best ? Math.ceil((best + 0.2) * 4) / 4 : 2.5;
   }
   function textBefore(p) {         // number of characters from the start of the paragraph to the caret
     var s = window.getSelection(); if (!s.rangeCount || !p.contains(s.getRangeAt(0).startContainer)) return 0;
@@ -416,6 +445,7 @@ window.__wpHooks = function (ctx) {
   /* paragraph formatting: done by the server, which sends back the redrawn paragraphs */
   function fmtPara(action, value) {
     if (LOCKED) return;
+    restore();
     var ps = selectedParas(); if (!ps.length) { setStatus('Click in the paper first', true); return; }
     var paths = ps.map(function (p) { return p.getAttribute('data-path'); }), off = textBefore(ps[0]);
     flush().then(function () { return post(FMT_URL, { paths: paths, action: action, value: value }); }).then(function (j) {
@@ -527,6 +557,27 @@ window.__wpHooks = function (ctx) {
           if (c) document.getElementById('sw-hilite').style.background = '#' + c;
         }); });
       });
+      else if (kind === 'tabs') {
+        restore();
+        var pw = Math.round(parseFloat(page.style.width) / 96 * 100) / 100 || 6.5, dflt = labelWidthInches();
+        openPop(b,
+          '<div class="cap">Line up labels and values (select the lines first)</div>' +
+          '<div>Values start at <input type="number" id="tb-col" min="0.5" max="8" step="0.25" value="' + dflt + '" style="width:64px"> inches ' +
+          '<button type="button" class="item" id="tb-colgo" style="display:inline;width:auto">Align as column</button></div>' +
+          '<div class="cap" style="max-width:300px">Puts a tab after the colon, a tab stop at that distance, and a hanging indent so long lines wrap under the values.</div>' +
+          '<div class="cap">Or set your own tab stop</div>' +
+          '<div><input type="number" id="tb-pos" min="0.2" max="12" step="0.25" value="' + dflt + '" style="width:64px"> inches ' +
+          '<select id="tb-kind"><option value="left">Left</option><option value="right">Right</option><option value="center">Centre</option><option value="decimal">Decimal</option></select> ' +
+          '<button type="button" class="item" id="tb-set" style="display:inline;width:auto">Set</button></div>' +
+          '<div style="margin-top:6px"><button type="button" class="item" id="tb-clear">Clear tab stops</button></div>' +
+          '<div class="cap" style="max-width:300px">Press Tab in a paragraph to jump to the next stop. The page shows left stops exactly; right, centre and decimal stops are saved to the Word file and appear there.</div>',
+          function (pp) {
+            pp.querySelector('#tb-colgo').addEventListener('click', function () { var v = pp.querySelector('#tb-col').value; closePop(); fmtPara('column', v); });
+            pp.querySelector('#tb-kind').addEventListener('change', function () { if (this.value === 'right') pp.querySelector('#tb-pos').value = pw; });
+            pp.querySelector('#tb-set').addEventListener('click', function () { var v = pp.querySelector('#tb-pos').value + ':' + pp.querySelector('#tb-kind').value; closePop(); fmtPara('tabstop', v); });
+            pp.querySelector('#tb-clear').addEventListener('click', function () { closePop(); fmtPara('tabs_clear', 1); });
+          });
+      }
       else if (kind === 'spacing') openPop(b,
         '<div class="cap">Line spacing</div>' + ['1', '1.15', '1.5', '2'].map(function (v) { return '<button type="button" class="item" data-a="line:' + v + '">' + (v === '1' ? 'Single' : v) + '</button>'; }).join('') +
         '<div class="cap">Space</div><button type="button" class="item" data-a="space_before:12">Add space before (12 pt)</button><button type="button" class="item" data-a="space_before:0">Remove space before</button>' +

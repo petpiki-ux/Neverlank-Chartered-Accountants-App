@@ -184,6 +184,31 @@ d = make(("", "Keeps heading")); wp_docx.format_paragraphs(d, ["1"], "style", "H
 ok, msg, info = wp_docx.merge_paragraph(d, "1")
 check(ok and wp_docx.para_text(para(d, 0)) == "Keeps heading" and para(d, 0).find(qn("w:pPr")).find(qn("w:pStyle")) is not None and len(wp_docx._blocks(d.element.body)) == 1, "joining onto an empty paragraph keeps the lower paragraph's heading style")
 
+
+# ---- tab stops and "align as column"
+d = Document()
+for a, b in (("Registered name:", " Penanel"), ("Industry:", " Retail")):
+    p = d.add_paragraph(); r = p.add_run(a); r.bold = True; p.add_run(b)
+d.add_paragraph("No label here")
+ok, msg, rl = wp_docx.format_paragraphs(d, ["0", "1", "2"], "column", "2.5")
+d = reopen(d)
+p0 = para(d, 0)
+check(wp_docx.para_text(p0) == "Registered name:\tPenanel" and wp_docx.para_text(para(d, 1)) == "Industry:\tRetail" and wp_docx.para_text(para(d, 2)) == "No label here", "a tab replaces the space after each label; lines without a label are left alone")
+tab = p0.find(qn("w:pPr")).find(qn("w:tabs")).find(qn("w:tab")); ind = p0.find(qn("w:pPr")).find(qn("w:ind"))
+check(tab.get(qn("w:val")) == "left" and tab.get(qn("w:pos")) == "3600" and ind.get(qn("w:left")) == "3600" and ind.get(qn("w:hanging")) == "3600", "tab stop 2.5 inch with a hanging indent")
+check(wp_docx.rpr_props(wp_docx.para_runs(p0)[0].find(qn("w:rPr"))).get("bold") and not wp_docx.rpr_props(wp_docx.para_runs(p0)[1].find(qn("w:rPr")) or None).get("bold"), "the bold label stays bold, the value stays plain")
+check(len(p0.findall(".//" + qn("w:tab"))) == 2, "one tab character in the text plus the tab stop")
+check(in_order(p0.find(qn("w:pPr")), wp_docx._PPR_ORDER), "pPr stays in schema order")
+html, _ = wp_docx.render_page(d)
+check("tab-size:" in html, "the page draws the tab")
+wp_docx.format_paragraphs(d, ["2"], "tabstop", "2:left,6:right")
+tabs = para(d, 2).find(qn("w:pPr")).find(qn("w:tabs")).findall(qn("w:tab"))
+check([(t.get(qn("w:val")), t.get(qn("w:pos"))) for t in tabs] == [("left", "2880"), ("right", "8640")], "own tab stops, left then right")
+wp_docx.format_paragraphs(d, ["2"], "tabstop", "99:left,x:bad")
+check(len(para(d, 2).find(qn("w:pPr")).find(qn("w:tabs"))) == 2, "nonsense tab stops are ignored")
+wp_docx.format_paragraphs(d, ["2"], "tabs_clear")
+check(para(d, 2).find(qn("w:pPr")).find(qn("w:tabs")) is None, "tab stops cleared")
+
 # ---- valid Word file (LibreOffice opens it) - skipped when it is not installed
 import shutil, subprocess
 if shutil.which("soffice"):
