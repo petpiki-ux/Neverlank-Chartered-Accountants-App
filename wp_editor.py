@@ -4,7 +4,9 @@ type. A paper that was uploaded (not generated here) is first copied to a new ve
 import os
 import re
 import shutil
+import threading
 import uuid
+from contextlib import contextmanager
 from datetime import date, datetime
 
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
@@ -20,6 +22,19 @@ import wp_xlsx
 wpedit_bp = Blueprint("wpedit", __name__, url_prefix="/working-papers")
 
 CATEGORY = "Working Papers"
+
+_LOCKS = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+@contextmanager
+def _locked(path):
+    """One change to a paper's file at a time: a save that was still running when the page was closed, and the one the page sends as it
+    closes, must not read the file at the same moment and overwrite each other."""
+    with _LOCKS_GUARD:
+        lk = _LOCKS.setdefault(path, threading.Lock())
+    with lk:
+        yield
 
 
 def _engagements():
@@ -211,14 +226,15 @@ def save(doc_id):
         return bad
     data = request.get_json(silent=True) or {}
     try:
-        if _ext(doc) == "docx":
-            from docx import Document as DocxDocument
-            d = DocxDocument(_path(doc))
-            n = wp_docx.apply_changes(d, data.get("changes"))
-            if n:
-                wp_docx.save_atomic(d, _path(doc))
-        else:
-            n = wp_xlsx.apply_changes(_path(doc), data.get("changes"))
+        with _locked(_path(doc)):
+            if _ext(doc) == "docx":
+                from docx import Document as DocxDocument
+                d = DocxDocument(_path(doc))
+                n = wp_docx.apply_changes(d, data.get("changes"))
+                if n:
+                    wp_docx.save_atomic(d, _path(doc))
+            else:
+                n = wp_xlsx.apply_changes(_path(doc), data.get("changes"))
     except Exception:
         current_app.logger.exception("working paper save failed")
         return jsonify(ok=False, error="Could not save that change."), 500
@@ -242,10 +258,12 @@ def op(doc_id):
         return jsonify(ok=False, error="Not available for Excel files."), 400
     data = request.get_json(silent=True) or {}
     from docx import Document as DocxDocument
-    d = DocxDocument(_path(doc))
-    ok, msg = wp_docx.structural(d, data.get("op"), data.get("path"))
+    with _locked(_path(doc)):
+        d = DocxDocument(_path(doc))
+        ok, msg = wp_docx.structural(d, data.get("op"), data.get("path"))
+        if ok:
+            wp_docx.save_atomic(d, _path(doc))
     if ok:
-        wp_docx.save_atomic(d, _path(doc))
         doc.uploaded_at = datetime.utcnow()
         doc.reviewed_by_id = None
         doc.reviewed_at = None
@@ -281,12 +299,13 @@ def fmt(doc_id):
         return bad
     from docx import Document as DocxDocument
     paths = [str(x) for x in (data.get("paths") or [])][:300]
-    d = DocxDocument(_path(doc))
-    ok, msg, reload = wp_docx.format_paragraphs(d, paths, data.get("action"), data.get("value"))
-    if not ok:
-        return jsonify(ok=False, message=msg)
-    paras = [] if reload else wp_docx.render_paragraphs(d, paths)
-    wp_docx.save_atomic(d, _path(doc))
+    with _locked(_path(doc)):
+        d = DocxDocument(_path(doc))
+        ok, msg, reload = wp_docx.format_paragraphs(d, paths, data.get("action"), data.get("value"))
+        if not ok:
+            return jsonify(ok=False, message=msg)
+        paras = [] if reload else wp_docx.render_paragraphs(d, paths)
+        wp_docx.save_atomic(d, _path(doc))
     _changed(doc)
     return jsonify(ok=True, reload=reload, paras=paras)
 
@@ -299,14 +318,15 @@ def split(doc_id):
     if bad:
         return bad
     from docx import Document as DocxDocument
-    d = DocxDocument(_path(doc))
     path = str(data.get("path") or "")
-    ok, msg, info = wp_docx.split_paragraph(d, path, data.get("before"), data.get("after"))
-    if not ok:
-        return jsonify(ok=False, message=msg)
-    reload = bool(info.get("numbered"))
-    paras = [] if reload else wp_docx.render_paragraphs(d, [path, info["path"]])
-    wp_docx.save_atomic(d, _path(doc))
+    with _locked(_path(doc)):
+        d = DocxDocument(_path(doc))
+        ok, msg, info = wp_docx.split_paragraph(d, path, data.get("before"), data.get("after"))
+        if not ok:
+            return jsonify(ok=False, message=msg)
+        reload = bool(info.get("numbered"))
+        paras = [] if reload else wp_docx.render_paragraphs(d, [path, info["path"]])
+        wp_docx.save_atomic(d, _path(doc))
     _changed(doc)
     return jsonify(ok=True, reload=reload, new_path=info["path"], paras=paras)
 
@@ -319,11 +339,12 @@ def merge(doc_id):
     if bad:
         return bad
     from docx import Document as DocxDocument
-    d = DocxDocument(_path(doc))
-    ok, msg, info = wp_docx.merge_paragraph(d, str(data.get("path") or ""))
-    if not ok:
-        return jsonify(ok=False, message=msg)
-    wp_docx.save_atomic(d, _path(doc))
+    with _locked(_path(doc)):
+        d = DocxDocument(_path(doc))
+        ok, msg, info = wp_docx.merge_paragraph(d, str(data.get("path") or ""))
+        if not ok:
+            return jsonify(ok=False, message=msg)
+        wp_docx.save_atomic(d, _path(doc))
     _changed(doc)
     return jsonify(ok=True, path=info["path"], offset=info["offset"])
 

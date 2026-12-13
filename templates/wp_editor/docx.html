@@ -255,26 +255,51 @@ window.__wpHooks = function (ctx) {
     return { path: path, segments: segments(p) };
   }
 
-  function queue(p) { dirty[p.getAttribute('data-path')] = p; setStatus('Unsaved changes...'); clearTimeout(timer); timer = setTimeout(flush, 1200); }
-  function flush(sync) {
+  var inflight = null, lastSent = [];
+  function queue(p) { dirty[p.getAttribute('data-path')] = p; setStatus('Unsaved changes...'); clearTimeout(timer); timer = setTimeout(flush, 800); }
+  function pending() { return Object.keys(dirty).length > 0 || saving; }
+  function flush() {
     clearTimeout(timer);
+    if (saving) return inflight.then(function () { return flush(); });       // wait for the save that is running, then send what is left
     var keys = Object.keys(dirty);
     if (!keys.length) return Promise.resolve(true);
-    if (saving) { again = true; return Promise.resolve(false); }
+    var els = {}; keys.forEach(function (k) { els[k] = dirty[k]; });
     var changes = keys.map(function (k) { return change(dirty[k]); });
     dirty = {};
-    saving = true; setStatus('Saving...');
-    return fetch(SAVE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ changes: changes }), keepalive: !!sync })
+    saving = true; lastSent = changes; setStatus('Saving...');
+    inflight = fetch(SAVE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ changes: changes }), keepalive: true })
       .then(function (r) { return r.json().then(function (j) { return { r: r, j: j }; }); })
       .then(function (x) {
-        saving = false;
-        if (!x.j.ok) { setStatus(x.j.error || 'Could not save', true); return false; }
+        saving = false; lastSent = [];
+        if (!x.j.ok) { keys.forEach(function (k) { dirty[k] = dirty[k] || els[k]; }); setStatus(x.j.error || 'Could not save', true); return false; }
         setStatus('All changes saved ' + (x.j.saved_at || ''));
-        if (again || Object.keys(dirty).length) { again = false; return flush(); }
-        return true;
+        return Object.keys(dirty).length ? flush() : true;
       })
-      .catch(function () { saving = false; setStatus('Could not save - check your connection', true); keys.forEach(function (k) { dirty[k] = dirty[k] || page.querySelector('[data-path="' + k + '"]'); }); return false; });
+      .catch(function () { saving = false; lastSent = []; keys.forEach(function (k) { dirty[k] = dirty[k] || els[k]; }); setStatus('Could not save - check your connection', true); return false; });
+    return inflight;
   }
+  /* leaving the page: send whatever has not been confirmed (a save still running is sent again - the pieces are whole paragraphs, so repeating them is safe) */
+  function flushOnLeave() {
+    if (LOCKED || !pending()) return;
+    clearTimeout(timer);
+    var map = {};
+    lastSent.forEach(function (c) { map[c.path] = c; });
+    Object.keys(dirty).forEach(function (k) { try { map[k] = change(dirty[k]); } catch (e) {} });
+    var changes = Object.keys(map).map(function (k) { return map[k]; });
+    if (!changes.length) return;
+    var body = JSON.stringify({ changes: changes });
+    try { fetch(SAVE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body, keepalive: true }); }
+    catch (e) { try { navigator.sendBeacon(SAVE_URL, new Blob([body], { type: 'application/json' })); } catch (e2) {} }
+    dirty = {}; lastSent = changes;                 // a second call (pagehide after visibilitychange) repeats the latest state, never an older one
+  }
+  /* following a link (Back to Working Papers, Download ...) waits until everything is saved */
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href]');
+    if (!a || LOCKED || a.target === '_blank' || /^#|^javascript:/.test(a.getAttribute('href') || '') || !pending()) return;
+    e.preventDefault();
+    setStatus('Saving...');
+    flush().then(function (ok) { if (ok) location.href = a.href; else if (confirm('Your last changes could not be saved. Leave anyway?')) location.href = a.href; });
+  }, true);
 
   page.addEventListener('input', function (e) {
     var p = e.target.closest && e.target.closest('.wp-p');
@@ -634,8 +659,9 @@ window.__wpHooks = function (ctx) {
   if (window.__wpHooks) window.__wpHooks({ page: page, last: function () { return last; }, locked: LOCKED, plainText: plainText, queue: queue, flush: flush,
     assistUrl: {{ url_for('wpedit.assist', doc_id=doc.id)|tojson }}, insertUrl: {{ url_for('wpedit.assist_insert', doc_id=doc.id)|tojson }}, fillUrl: {{ url_for('wpedit.assist_fill', doc_id=doc.id)|tojson }} });
   document.getElementById('b-claude').disabled = false;
-  window.addEventListener('pagehide', function () { flush(true); });
-  window.addEventListener('beforeunload', function (e) { if (Object.keys(dirty).length || saving) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('pagehide', flushOnLeave);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flushOnLeave(); });
+  window.addEventListener('beforeunload', function (e) { if (pending()) { e.preventDefault(); e.returnValue = ''; } });
 })();
 </script>
 {% endblock %}
