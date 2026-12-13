@@ -1163,8 +1163,8 @@ def generate_financial_statements_docx(engagement_id):
         engagement, statements, financial_statements,
         directors_statement=directors_statement, audit_opinion=audit_opinion, client_key_people=client_key_people,
     )
-    doc = _file_generated_workpaper(engagement, "financial_statements", "Financial Statements", "N8100", "Financial_Statements", "docx", buf)
-    flash(f"Financial statements filed (v{doc.version}).", "success")
+    doc = _file_generated_workpaper(engagement, "financial_statements", "Financial Statements", "N8100", "Financial_Statements", "docx", buf, in_app=True)
+    flash(f"Financial statements filed (v{doc.version}). Use Edit in app to work on it as a Word document here.", "success")
     return redirect(url_for("engagements.view_engagement", engagement_id=engagement_id, tab="finalisation"))
 
 

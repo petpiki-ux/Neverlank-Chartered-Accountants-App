@@ -175,7 +175,11 @@ def open_doc(doc_id):
     if not editable(doc):
         flash("Only Word (.docx) and Excel (.xlsx) files can be opened in the app.", "info")
         return redirect(url_for("engagements.view_engagement", engagement_id=doc.engagement_id, tab="documents"))
-    if not doc.in_app:
+    if not doc.in_app and doc.is_generated:
+        # A paper the app itself generated (Financial Statements, checklists, letters) is opened where it is filed - no second copy.
+        doc.in_app = True
+        db.session.commit()
+    elif not doc.in_app:
         stored = f"eng{doc.engagement_id}_wp_{uuid.uuid4().hex[:10]}_{secure_filename(doc.original_filename)}"
         shutil.copyfile(_path(doc), os.path.join(current_app.config["UPLOAD_FOLDER"], stored))
         version = Document.query.filter_by(engagement_id=doc.engagement_id, original_filename=doc.original_filename, category=doc.category).count() + 1

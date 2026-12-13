@@ -887,7 +887,7 @@ def _filed_workpapers_by_kind(engagement_id):
     return by_kind
 
 
-def _file_generated_workpaper(engagement, kind, category_label, filing_code, description_stub, ext, buf, reference_override=None):
+def _file_generated_workpaper(engagement, kind, category_label, filing_code, description_stub, ext, buf, reference_override=None, in_app=False):
     """Generate-and-file step shared by every "Generate & File" button: saves
     the already-built file (buf, a BytesIO from workpapers.py) to disk and
     records it as a new Document, following the same N[code]_[Description]
@@ -927,6 +927,7 @@ def _file_generated_workpaper(engagement, kind, category_label, filing_code, des
         is_generated=True,
         workpaper_kind=kind,
         is_current_version=True,
+        in_app=bool(in_app),   # True: the filed Word file opens straight in the in-app editor (Edit in app)
     )
     db.session.add(doc)
     db.session.commit()

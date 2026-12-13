@@ -467,7 +467,10 @@
           <form method="post" action="{{ url_for('engagements.partner_unsign_generated_document', doc_id=d.id) }}" class="inline"><button type="submit" class="btn small secondary">Remove</button></form>
           {% endif %}
         </td>
-        <td><a href="{{ url_for('engagements.download_document', doc_id=d.id) }}" class="btn small secondary">Download</a></td>
+        <td>
+          {% if d.original_filename.lower().endswith('.docx') and not d.is_partner_signed %}<a href="{{ url_for('wpedit.open_doc', doc_id=d.id) }}" class="btn small gold" title="Open this Word file in the app's editor - pages, contents, page numbers, tabs and Save - and edit it there">Edit in app</a>{% endif %}
+          <a href="{{ url_for('engagements.download_document', doc_id=d.id) }}" class="btn small secondary">Download</a>
+        </td>
       </tr>
     {% endfor %}
     </tbody>
