@@ -2,6 +2,7 @@
 {% if not acceptance_cleared and current_user.role != 'admin' %}
   <div class="card"><div class="empty-state">&#128274; This engagement is pending <strong>Client Acceptance &amp; Continuance</strong> sign-off. <a href="{{ url_for('engagements.view_engagement', engagement_id=engagement.id, tab='acceptance') }}">Go to the Client Acceptance tab</a> and get Partner sign-off on an Accepted decision before working here.</div></div>
 {% else %}
+  {% include 'engagements/_risk_engine.html' %}
   {% if risk_assessment and risk_assessment.rating %}
   <div class="stat-grid">
     <div class="stat-card"><div class="num">{{ risk_assessment.likelihood }}</div><div class="label">{% if is_forensic_risk %}Fraud risk (1-5){% else %}Likelihood (1-5){% endif %}</div></div>

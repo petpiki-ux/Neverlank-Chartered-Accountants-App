@@ -1,0 +1,143 @@
+{# Engagement page, Risks tab: the Audit Engine's risk assessment. Included by tabs/risks.html. #}
+{% set rc = risk_engine_ctx(engagement) %}
+{% set run = rc.run %}
+{% macro money(v) %}{{ '{:,.0f}'.format(v) if v is not none else 'n/a' }}{% endmacro %}
+<div class="card" id="risk-engine">
+  <h3 class="mt-0">Audit Engine &mdash; risk assessment</h3>
+  <p class="muted" style="font-size:12.5px;">The app reads the preliminary trial balance, works out the key figures and flags itself, and builds the risk register from them: the presumed fraud risks, one risk per significant balance area, and the risks the flags point to. Likelihood comes from the flags in each area; impact from the size of the balance against materiality. Nothing here uses AI, and nothing leaves the system. Every risk is a <strong>draft</strong> until someone on the team accepts, edits or rejects it.</p>
+
+  <form method="post" action="{{ url_for('riskeng.run_engine', engagement_id=engagement.id) }}" class="inline">
+    <button type="submit" class="btn gold">{{ 'Re-run from trial balance' if run else 'Build risk assessment from trial balance' }}</button>
+  </form>
+  {% if run %}<span class="muted" style="font-size:12px;margin-left:8px;">Last run {{ (run.created_at|cat).strftime('%d %b %Y %H:%M') }}{% if run.created_by %} by {{ run.created_by.name }}{% endif %}. Re-running replaces suggestions nobody has reviewed yet and never touches accepted, edited or rejected risks.</span>{% endif %}
+
+  {% if run %}
+  {% set m = run.metrics %}
+  {% if run.commentary %}<p style="margin-top:12px;">{{ run.commentary }}</p>{% endif %}
+
+  {% if m and m.cur %}
+  <details style="margin-top:8px;">
+    <summary style="cursor:pointer;font-weight:600;">Key figures &amp; ratios</summary>
+    <table style="margin-top:6px;">
+      <tr><th>Item</th><th class="num-col" style="text-align:right;">Current year</th><th class="num-col" style="text-align:right;">Prior year</th></tr>
+      {% for key, label in [('revenue','Revenue'),('gross_profit','Gross profit'),('profit_before_tax','Profit before tax'),('profit_after_tax','Profit after tax'),('receivables','Trade and other receivables'),('inventories','Inventories'),('cash','Cash and bank'),('ppe','Property, plant and equipment'),('total_assets','Total assets'),('payables','Trade and other payables'),('borrowings','Borrowings'),('net_assets','Net assets')] %}
+      <tr><td>{{ label }}</td><td style="text-align:right;">{{ money(m.cur[key]) }}</td><td style="text-align:right;">{{ money(m.pri[key]) if m.has_prior else 'n/a' }}</td></tr>
+      {% endfor %}
+      {% for key, label, suffix in [('gross_margin','Gross margin','%'),('net_margin','Net margin','%'),('receivable_days','Receivable days',''),('inventory_days','Inventory days',''),('payable_days','Payable days',''),('current_ratio','Current ratio','')] %}
+      {% set a = m.ratios.cur[key] %}{% set b = m.ratios.pri[key] %}
+      <tr><td>{{ label }}</td><td style="text-align:right;">{{ ('%.1f' % a ~ suffix) if a is not none else 'n/a' }}</td><td style="text-align:right;">{{ ('%.1f' % b ~ suffix) if (m.has_prior and b is not none) else 'n/a' }}</td></tr>
+      {% endfor %}
+    </table>
+    {% if m.materiality %}<p class="muted" style="font-size:12px;">Materiality used: overall {{ money(m.materiality.overall) }}; performance {{ money(m.materiality.performance) }}; clearly trivial {{ money(m.materiality.trivial) }}.</p>{% else %}<p class="muted" style="font-size:12px;">Materiality is not set on this engagement yet, so impact was scored against revenue and total assets.</p>{% endif %}
+    {% if m.moves %}
+    <strong style="font-size:13px;">Largest movements by account</strong>
+    <table style="margin-top:4px;">
+      <tr><th>Account</th><th>Statement line</th><th style="text-align:right;">Prior</th><th style="text-align:right;">Current</th><th style="text-align:right;">Change</th></tr>
+      {% for x in m.moves %}<tr><td>{{ x.name }}</td><td>{{ x.category }}</td><td style="text-align:right;">{{ money(x.prior) }}</td><td style="text-align:right;">{{ money(x.current) }}</td><td style="text-align:right;">{{ money(x.change) }}{% if x.change_pct is not none %} ({{ x.change_pct }}%){% endif %}</td></tr>{% endfor %}
+    </table>
+    {% endif %}
+  </details>
+  {% endif %}
+
+  {% if run.flags %}
+  <details open style="margin-top:8px;">
+    <summary style="cursor:pointer;font-weight:600;">Flags raised ({{ run.flags|length }})</summary>
+    <table style="margin-top:6px;">
+      {% for f in run.flags %}<tr><td style="width:90px;"><span class="badge {{ 'risk-High' if f.severity == 'high' else ('risk-Medium' if f.severity == 'attention' else 'risk-Low') }}">{{ 'Serious' if f.severity == 'high' else ('Attention' if f.severity == 'attention' else 'Note') }}</span></td><td>{{ f.area }}</td><td>{{ f.text }}</td></tr>{% endfor %}
+    </table>
+  </details>
+  {% endif %}
+  {% endif %}
+</div>
+
+{% if rc.risks %}
+<div class="card">
+  <h3 class="mt-0">Risk register</h3>
+  <div class="stat-grid" style="margin-bottom:10px;">
+    <div class="stat-card"><div class="num">{{ rc.counts.suggested }}</div><div class="label">Awaiting your decision</div></div>
+    <div class="stat-card"><div class="num">{{ rc.counts.accepted }}</div><div class="label">Accepted</div></div>
+    <div class="stat-card{% if rc.counts.high %} danger{% endif %}"><div class="num">{{ rc.counts.high }}</div><div class="label">Accepted &mdash; high</div></div>
+    <div class="stat-card"><div class="num">{{ rc.counts.significant }}</div><div class="label">Accepted &mdash; significant</div></div>
+  </div>
+  {% if rc.counts.suggested %}
+  <form method="post" action="{{ url_for('riskeng.accept_all', engagement_id=engagement.id) }}" class="inline" onsubmit="return confirm('Accept every suggested risk as it stands? You can still edit or remove each one afterwards.');"><button type="submit" class="btn small secondary">Accept all suggested</button></form>
+  {% endif %}
+
+  {% for r in rc.risks %}
+  <div style="border:1px solid #e3e8ee;border-radius:6px;padding:10px 12px;margin-top:10px;{% if r.status == 'Rejected' %}opacity:.6;{% endif %}">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;">
+      <div>
+        <span class="badge risk-{{ r.rating }}">{{ r.rating }} ({{ r.score }})</span>
+        <strong>{{ r.area }}</strong>
+        {% if r.risk_type != 'ordinary' %}<span class="badge">{{ dict(rc.risk_types).get(r.risk_type, r.risk_type) }}</span>{% endif %}
+        <span class="badge {{ 'status-Completed' if r.status == 'Accepted' else ('status-Pending' if r.status == 'Suggested' else '') }}">{{ r.status }}</span>
+        <span class="muted" style="font-size:11.5px;">{{ 'Built by the app' if r.source == 'Rules' else ('AI suggestion' if r.source == 'AI' else 'Added by the team') }}{% if r.edited %} &middot; edited{% endif %}{% if r.decided_by %} &middot; {{ r.decided_by.name }}{% endif %}</span>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        {% if r.status != 'Accepted' %}<form method="post" action="{{ url_for('riskeng.decide', engagement_id=engagement.id, risk_id=r.id, action='accept') }}" class="inline"><button type="submit" class="btn small gold">Accept</button></form>{% endif %}
+        {% if r.status == 'Suggested' %}<form method="post" action="{{ url_for('riskeng.decide', engagement_id=engagement.id, risk_id=r.id, action='reject') }}" class="inline"><button type="submit" class="btn small secondary">Reject</button></form>{% endif %}
+        {% if r.status == 'Rejected' %}<form method="post" action="{{ url_for('riskeng.decide', engagement_id=engagement.id, risk_id=r.id, action='reopen') }}" class="inline"><button type="submit" class="btn small secondary">Reopen</button></form>{% endif %}
+        {% if r.status == 'Accepted' %}<form method="post" action="{{ url_for('riskeng.decide', engagement_id=engagement.id, risk_id=r.id, action='reopen') }}" class="inline"><button type="submit" class="btn small secondary">Undo</button></form>{% endif %}
+        <form method="post" action="{{ url_for('riskeng.decide', engagement_id=engagement.id, risk_id=r.id, action='delete') }}" class="inline" onsubmit="return confirm('Remove this risk from the register?');"><button type="submit" class="btn small danger">Remove</button></form>
+      </div>
+    </div>
+    <p style="margin:6px 0 4px;">{{ r.description }}</p>
+    {% if r.assertion_list %}<div class="muted" style="font-size:12px;">Assertions: {{ r.assertion_list|join(', ') }} &middot; Likelihood {{ r.likelihood }}/5 &middot; Impact {{ r.impact }}/5</div>{% endif %}
+    {% if r.response %}<p style="font-size:13px;margin:6px 0 0;"><strong>Planned response:</strong> {{ r.response }}</p>{% endif %}
+    <details style="margin-top:6px;">
+      <summary style="cursor:pointer;font-size:12.5px;">How this was scored &amp; the evidence &middot; edit</summary>
+      {% if r.rationale %}<p style="font-size:12.5px;margin:6px 0;"><strong>Scoring:</strong> {{ r.rationale }}</p>{% endif %}
+      {% if r.evidence %}<p style="font-size:12.5px;margin:6px 0;white-space:pre-line;"><strong>Evidence:</strong> {{ r.evidence }}</p>{% endif %}
+      <form method="post" action="{{ url_for('riskeng.decide', engagement_id=engagement.id, risk_id=r.id, action='edit') }}">
+        <label>Area</label>
+        <select name="area">{% for a in rc.areas %}<option{% if a == r.area %} selected{% endif %}>{{ a }}</option>{% endfor %}</select>
+        <label>Risk</label>
+        <textarea name="description" rows="3">{{ r.description }}</textarea>
+        <div class="form-row">
+          <div><label>Type</label><select name="risk_type">{% for k, lab in rc.risk_types %}<option value="{{ k }}"{% if k == r.risk_type %} selected{% endif %}>{{ lab }}</option>{% endfor %}</select></div>
+          <div><label>Likelihood (1-5)</label><input type="number" name="likelihood" min="1" max="5" value="{{ r.likelihood }}"></div>
+          <div><label>Impact (1-5)</label><input type="number" name="impact" min="1" max="5" value="{{ r.impact }}"></div>
+        </div>
+        <label>Assertions</label>
+        <div>{% for a in rc.assertions %}<label style="font-weight:normal;margin-right:10px;white-space:nowrap;"><input type="checkbox" name="assertions" value="{{ a }}"{% if a in r.assertion_list %} checked{% endif %}> {{ a }}</label>{% endfor %}</div>
+        <label>Planned response</label>
+        <textarea name="response" rows="3">{{ r.response or '' }}</textarea>
+        <label>Scoring note</label>
+        <textarea name="rationale" rows="2">{{ r.rationale or '' }}</textarea>
+        <button type="submit" class="btn small gold">Save changes</button>
+      </form>
+    </details>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if run %}
+<div class="card">
+  <h3 class="mt-0">Judgement the rules cannot make <span class="muted" style="font-size:12px;font-weight:normal;">(optional AI)</span></h3>
+  <p class="muted" style="font-size:12.5px;">The rules above cannot read the entity's story. Claude can read the understanding of the entity, the objective and scope and the principal activities, look at the register the app has already built, and suggest <strong>only the extra risks</strong> the rules missed (at most six). Before anything is sent, the client's name, TIN/VAT and company numbers, e-mail addresses and phone numbers are replaced with tokens and put back afterwards. Its suggestions arrive as drafts like any other.{% if not rc.ai_ready %} <strong>The AI is not switched on yet</strong> (ANTHROPIC_API_KEY is missing on Render).{% endif %}</p>
+  <form method="post" action="{{ url_for('riskeng.ask_ai', engagement_id=engagement.id) }}" class="inline"><button type="submit" class="btn secondary"{% if not rc.ai_ready %} disabled{% endif %}>Ask AI for risks the rules missed</button></form>
+  {% if run.ai_status == 'done' %}<p style="margin-top:10px;">{{ run.ai_commentary or 'The AI found nothing the rules had missed.' }}</p>
+  {% elif run.ai_status == 'error' and run.ai_error %}<p style="color:#b00020;font-size:12.5px;margin-top:8px;">The last AI request failed: {{ run.ai_error }}</p>{% endif %}
+  {% if run.gaps %}<strong style="font-size:13px;">Information that would improve the assessment</strong><ul>{% for g in run.gaps %}<li>{{ g }}</li>{% endfor %}</ul>{% endif %}
+</div>
+{% endif %}
+
+<div class="card">
+  <h3 class="mt-0">Add a risk yourself</h3>
+  <form method="post" action="{{ url_for('riskeng.add_risk', engagement_id=engagement.id) }}">
+    <div class="form-row">
+      <div><label>Area</label><select name="area">{% for a in rc.areas %}<option>{{ a }}</option>{% endfor %}</select></div>
+      <div><label>Type</label><select name="risk_type">{% for k, lab in rc.risk_types %}<option value="{{ k }}">{{ lab }}</option>{% endfor %}</select></div>
+      <div><label>Likelihood (1-5)</label><input type="number" name="likelihood" min="1" max="5" value="3"></div>
+      <div><label>Impact (1-5)</label><input type="number" name="impact" min="1" max="5" value="3"></div>
+    </div>
+    <label>Risk</label>
+    <textarea name="description" rows="2" required placeholder="What could go wrong in the financial statements, and why here."></textarea>
+    <label>Assertions</label>
+    <div>{% for a in rc.assertions %}<label style="font-weight:normal;margin-right:10px;white-space:nowrap;"><input type="checkbox" name="assertions" value="{{ a }}"> {{ a }}</label>{% endfor %}</div>
+    <label>Planned response</label>
+    <textarea name="response" rows="2"></textarea>
+    <button type="submit" class="btn small gold">Add to register</button>
+  </form>
+</div>
