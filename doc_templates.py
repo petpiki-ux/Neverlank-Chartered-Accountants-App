@@ -51,6 +51,22 @@ def _allowed_template_file(filename):
     return ext in ALLOWED_TEMPLATE_EXTENSIONS
 
 
+def _field_check_message(tpl):
+    """After a template file is saved: which merge fields it uses and which {{names}} are not fields. Returns (level, text) or None."""
+    import wp_merge
+    path = os.path.join(_template_dir(tpl.type), tpl.filename)
+    try:
+        found, unknown = wp_merge.scan(path)
+    except Exception as exc:
+        return "warning", f"Could not read the merge fields in '{tpl.title}' ({exc})."
+    if unknown:
+        return "warning", ("Merge fields found: " + (", ".join(sorted(found)) or "none") + ". Not a known field (will be left as typed): "
+                           + ", ".join(sorted(unknown)) + ". See the Merge fields page for the list.")
+    if found:
+        return "info", "Merge fields found in this template: " + ", ".join(sorted(found)) + "."
+    return None
+
+
 def _template_dir(eng_type):
     directory = os.path.join(Config.DOCUMENT_TEMPLATES_DATA_DIR, template_folder(eng_type))
     os.makedirs(directory, exist_ok=True)
@@ -123,6 +139,9 @@ def new_template():
 
         db.session.commit()
         flash(f"Template '{tpl.title}' added.", "success")
+        checked = _field_check_message(tpl)
+        if checked:
+            flash(checked[1], checked[0])
         return redirect(url_for("doc_templates.list_templates"))
 
     return render_template("doc_templates/form.html", template=None, types=TEMPLATE_TYPES)
@@ -174,9 +193,22 @@ def edit_template(template_id):
         tpl.updated_by_id = current_user.id
         db.session.commit()
         flash(f"Template '{tpl.title}' updated.", "success")
+        if file and file.filename != "":
+            checked = _field_check_message(tpl)
+            if checked:
+                flash(checked[1], checked[0])
         return redirect(url_for("doc_templates.list_templates"))
 
     return render_template("doc_templates/form.html", template=tpl, types=TEMPLATE_TYPES)
+
+
+@doc_templates_bp.route("/<int:template_id>/check-fields", methods=["POST"])
+@login_required
+def check_fields(template_id):
+    tpl = DocumentTemplate.query.get_or_404(template_id)
+    checked = _field_check_message(tpl)
+    flash(checked[1] if checked else f"'{tpl.title}' has no merge fields yet - the app still fills in the usual client details by label.", checked[0] if checked else "info")
+    return redirect(url_for("doc_templates.list_templates"))
 
 
 @doc_templates_bp.route("/<int:template_id>/delete", methods=["POST"])

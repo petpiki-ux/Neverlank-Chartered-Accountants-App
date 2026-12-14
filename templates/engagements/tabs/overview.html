@@ -43,6 +43,8 @@
     {% endif %}
   </div>
 
+  {% include "engagements/_objective_scope.html" %}
+
   <div class="card">
     <h3 class="mt-0">Staffing</h3>
     <p class="muted" style="font-size:12.5px;">Book a staff member onto this engagement for a specific date range and % of their time - feeds the firm-wide staffing grid on <a href="{{ url_for('hr.planner') }}">HR &amp; Admin &gt; Planner</a>.</p>

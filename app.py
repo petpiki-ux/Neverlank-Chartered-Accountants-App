@@ -956,6 +956,8 @@ def create_app():
     app.register_blueprint(rollfwd_bp)
     app.register_blueprint(cfprior_bp)
     app.register_blueprint(wpedit_bp)
+    from engagement_brief import brief_bp      # audit objective & scope + instruction documents on the engagement Overview tab
+    app.register_blueprint(brief_bp)
     from tax_reports import taxreports_bp
     app.register_blueprint(taxreports_bp)
     from news_watch import news_bp

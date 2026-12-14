@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Merge fields - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Merge fields for templates</h1>
+    <div class="subtitle">Build a working paper in Word or Excel, type a field where the engagement's data should go, and add it under Document Templates. When staff press Generate on an engagement, the fields are filled in and the paper opens in the app.</div>
+  </div>
+  <div>
+    <a href="{{ url_for('wpedit.merge_starter', kind='docx') }}" class="btn gold">Download Word starter</a>
+    <a href="{{ url_for('wpedit.merge_starter', kind='xlsx') }}" class="btn gold">Download Excel starter</a>
+    <a href="{{ url_for('doc_templates.list_templates') }}" class="btn secondary">Document Templates</a>
+  </div>
+</div>
+
+<div class="card">
+  <h3 class="mt-0">How to put a field in your template</h3>
+  <table>
+    <tbody>
+      <tr><td style="width:150px;"><strong>Word</strong></td><td>Type <code>{{ '{{client_name}}' }}</code> anywhere: in the text, a table, the header or footer. Or use Word's own tools: <em>Insert &gt; Quick Parts &gt; Field &gt; MergeField</em> with the field name, or a <em>Content Control</em> (Developer tab) whose Tag or Title is the field name.</td></tr>
+      <tr><td><strong>Excel</strong></td><td>Type <code>{{ '{{client_name}}' }}</code> in a cell. A cell that holds only a figure field (for example <code>{{ '{{revenue}}' }}</code>) gets the number itself, so your formulas can use it. Or give a cell a name (<em>Formulas &gt; Name Manager</em>) that is the field name.</td></tr>
+      <tr><td><strong>Good to know</strong></td><td>Names are not case-sensitive and a space counts as an underscore. Add <code>|upper</code>, <code>|lower</code> or <code>|title</code> to change the case, for example <code>{{ '{{client_name|upper}}' }}</code>. A field with no data yet (for example revenue before a trial balance is loaded) is left as it is so you can see what is still to fill in. Anything that is not a field is left untouched and reported when the paper is generated.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+{% for group, items in groups.items() %}
+<div class="card">
+  <h3 class="mt-0">{{ group }}</h3>
+  <table>
+    <thead><tr><th style="width:260px;">Type this</th><th>Fills in</th></tr></thead>
+    <tbody>
+      {% for name, what in items %}
+      <tr><td><code>{{ '{{' }}{{ name }}{{ '}}' }}</code></td><td>{{ what }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endfor %}
+{% endblock %}

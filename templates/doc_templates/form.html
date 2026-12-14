@@ -32,6 +32,7 @@
     {% if template %}
     <p class="muted" style="font-size:12.5px;">Current file: {{ template.filename }}</p>
     {% endif %}
+    <p class="muted" style="font-size:12.5px;">Tip: put merge fields such as &#123;&#123;client_name&#125;&#125; or &#123;&#123;period_end&#125;&#125; where the engagement's data should go - <a href="{{ url_for('wpedit.merge_fields') }}" target="_blank">see the list</a>. The app tells you which fields it found after you save.</p>
 
     <button type="submit" class="btn gold">{% if template %}Save changes{% else %}Create template{% endif %}</button>
     <a href="{{ url_for('doc_templates.list_templates') }}" class="btn secondary">Cancel</a>

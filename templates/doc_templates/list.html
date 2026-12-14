@@ -4,7 +4,10 @@
 <div class="page-header">
   <div>
     <h1>Document Templates</h1>
-    <div class="subtitle">Blank workpapers and letters. To use one on an engagement, open the engagement's Working Papers tab and press Generate - it fills in the client details and opens in the app to work in.</div>
+    <div class="subtitle">Blank workpapers and letters. To use one on an engagement, open the engagement's Working Papers tab and press Generate - it fills in the client details and any merge fields (like &#123;&#123;client_name&#125;&#125;) in the template, and opens in the app to work in. <a href="{{ url_for('wpedit.merge_fields') }}">See the merge fields you can use</a>.</div>
+  </div>
+  <div>
+    <a href="{{ url_for('wpedit.merge_fields') }}" class="btn secondary">Merge fields</a>
   </div>
   {% if can_edit %}
   <div>
@@ -37,6 +40,7 @@
           <a href="{{ url_for('doc_templates.download_template', template_id=tpl.id) }}" class="btn small secondary">Download</a>
           {% if can_edit %}
           <a href="{{ url_for('doc_templates.edit_template', template_id=tpl.id) }}" class="btn small secondary">Edit</a>
+          <form method="post" action="{{ url_for('doc_templates.check_fields', template_id=tpl.id) }}" style="display:inline;"><button type="submit" class="btn small secondary" title="Show which merge fields this template uses">Check fields</button></form>
           <form method="post" action="{{ url_for('doc_templates.apply_design', template_id=tpl.id) }}" style="display:inline;" onsubmit="return confirm('Restyle this template in the Neverlank design? Wording is kept; the previous copy is kept on the server.');">
             <button type="submit" class="btn small secondary">Apply design</button>
           </form>

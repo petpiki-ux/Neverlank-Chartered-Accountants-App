@@ -1,0 +1,108 @@
+{# Engagement page, Overview tab: audit objective, scope, and the instruction documents behind them. Included by tabs/overview.html. #}
+{% set bc = brief_ctx(engagement) %}
+{% set brief = bc.brief %}
+<div class="card" id="objective-scope">
+  <h3 class="mt-0">Audit objective &amp; scope</h3>
+  <p class="muted" style="font-size:12.5px;">What this engagement is for and what it covers. Upload the instruction it comes from (a High Court order, letter of instruction, terms of reference) and the AI can read it and summarise it for you; its suggestions are drafts that only go into the objective or scope when you press the button.</p>
+
+  <form method="post" action="{{ url_for('engbrief.save_brief', engagement_id=engagement.id) }}">
+    <label for="brief_objective">Audit objective</label>
+    <textarea id="brief_objective" name="objective" rows="4" placeholder="What the audit or investigation is meant to achieve, in the engagement's own words.">{{ brief.objective if brief and brief.objective else '' }}</textarea>
+    <label for="brief_scope">Scope</label>
+    <textarea id="brief_scope" name="scope" rows="6" placeholder="What is covered: entities, periods, accounts, transactions and records.">{{ brief.scope if brief and brief.scope else '' }}</textarea>
+    <label for="brief_limitations">Limitations and exclusions <span class="muted" style="font-weight:normal;">(optional)</span></label>
+    <textarea id="brief_limitations" name="limitations" rows="3" placeholder="What is outside the scope, or any restriction on the work or on access to information.">{{ brief.limitations if brief and brief.limitations else '' }}</textarea>
+    <button type="submit" class="btn gold">Save objective &amp; scope</button>
+    {% if brief and brief.updated_at %}<span class="muted" style="font-size:12px;margin-left:8px;">Last saved {{ (brief.updated_at|cat).strftime('%d %b %Y %H:%M') }}{% if brief.updated_by %} by {{ brief.updated_by.name }}{% endif %}</span>{% endif %}
+  </form>
+
+  <h4 style="margin-top:22px;margin-bottom:4px;">Instructions &amp; source documents</h4>
+  <form method="post" action="{{ url_for('engbrief.upload_instruction', engagement_id=engagement.id) }}" enctype="multipart/form-data" class="form-row" style="align-items:flex-end;">
+    <div>
+      <label for="instr_kind">Type</label>
+      <select id="instr_kind" name="kind">{% for k in bc.kinds %}<option>{{ k }}</option>{% endfor %}</select>
+    </div>
+    <div>
+      <label for="instr_title">Title <span class="muted" style="font-weight:normal;">(optional)</span></label>
+      <input type="text" id="instr_title" name="title" placeholder="e.g. HH 879-26 order of 12 Nov">
+    </div>
+    <div>
+      <label for="instr_file">File (PDF, Word, text, JPG/PNG)</label>
+      <input type="file" id="instr_file" name="file" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" required>
+    </div>
+    <div style="padding-bottom:14px;">
+      <label style="font-weight:normal;"><input type="checkbox" name="summarise" value="1" checked> Summarise with AI after upload</label>
+    </div>
+    <div><button type="submit" class="btn gold" style="margin-bottom:14px;">Upload</button></div>
+  </form>
+  <p class="muted" style="font-size:12px;margin-top:-6px;">Before anything goes to the AI, the client's name, TIN/VAT and company numbers, e-mail addresses and phone numbers are replaced with tokens and put back afterwards.{% if not bc.ai_ready %} <strong>The AI reader is not switched on yet</strong> (ANTHROPIC_API_KEY is missing on Render), so documents can be uploaded and kept but not summarised.{% endif %}</p>
+
+  {% if bc.instructions %}
+  {% for item in bc.instructions %}
+  {% set s = item.summary %}
+  <div style="border:1px solid #e3e8ee;border-radius:6px;padding:10px 12px;margin-top:10px;">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;">
+      <div>
+        <span class="badge">{{ item.kind or 'Other' }}</span>
+        <strong>{{ item.label }}</strong>
+        <span class="muted" style="font-size:12px;">&middot; {{ item.original_filename }} &middot; {{ (item.uploaded_at|cat).strftime('%d %b %Y') if item.uploaded_at else '' }}{% if item.uploaded_by %} &middot; {{ item.uploaded_by.name }}{% endif %}</span>
+        {% if item.text_status == 'scan' %}<span class="badge status-Pending">Scan - not read yet</span>
+        {% elif item.text_status == 'scan_read' %}<span class="badge">Read from a scan - check names and figures</span>
+        {% elif item.text_status in ('no_text_found', 'unsupported_format', 'error') %}<span class="badge status-Pending">No text found</span>{% endif %}
+        {% if s %}<span class="badge status-Completed">Summarised</span>{% endif %}
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        {% if item.text_status == 'scan' %}
+        <form method="post" action="{{ url_for('engbrief.read_scan', engagement_id=engagement.id, instruction_id=item.id) }}" class="inline" onsubmit="return confirm('Read this scan? The page pictures are sent to the AI reader exactly as they are, so the client\'s details cannot be masked in them.');"><button type="submit" class="btn small gold">Read scan</button></form>
+        {% elif item.extracted_text %}
+        <form method="post" action="{{ url_for('engbrief.summarise_instruction', engagement_id=engagement.id, instruction_id=item.id) }}" class="inline"><button type="submit" class="btn small gold"{% if not bc.ai_ready %} disabled title="The AI reader is not switched on"{% endif %}>{{ 'Summarise again' if s else 'Summarise with AI' }}</button></form>
+        {% endif %}
+        <a href="{{ url_for('engbrief.download_instruction', engagement_id=engagement.id, instruction_id=item.id) }}" class="btn small secondary">Download</a>
+        <form method="post" action="{{ url_for('engbrief.delete_instruction', engagement_id=engagement.id, instruction_id=item.id) }}" class="inline" onsubmit="return confirm('Remove this document and its summary?');"><button type="submit" class="btn small danger">Remove</button></form>
+      </div>
+    </div>
+    {% if item.summary_status in ('error', 'not_configured') and item.summary_error %}<p class="muted" style="font-size:12px;color:#b00020;">Not summarised: {{ item.summary_error }}</p>{% endif %}
+
+    {% if s %}
+    <details open style="margin-top:8px;">
+      <summary style="cursor:pointer;font-weight:600;">AI summary <span class="muted" style="font-weight:normal;font-size:12px;">(a draft - check it against the document{% if item.summarised_at %}; {{ (item.summarised_at|cat).strftime('%d %b %Y %H:%M') }}{% endif %})</span></summary>
+      <div style="font-size:13px;margin-top:6px;">
+        {% if s.document_type or s.issued_by or s.reference or s.document_date %}
+        <p class="muted" style="margin:0 0 6px;">{{ [s.document_type, s.issued_by, s.reference, s.document_date]|select|join(' | ') }}</p>
+        {% endif %}
+        {% if s.truncated %}<p style="color:#b00020;margin:0 0 6px;">Only the first part of a very long document was read.</p>{% endif %}
+        <p>{{ s.summary }}</p>
+        {% if s.parties %}<strong>Parties</strong><ul>{% for x in s.parties %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+        {% if s.directions %}<strong>What is ordered / required</strong><ul>{% for x in s.directions %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+        {% if s.audit_objectives %}<strong>Objectives stated or required</strong><ul>{% for x in s.audit_objectives %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+        {% if s.scope_items or s.period_covered %}<strong>Scope</strong>{% if s.period_covered %}<div>Period: {{ s.period_covered }}</div>{% endif %}<ul>{% for x in s.scope_items or [] %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+        {% if s.limitations %}<strong>Limitations</strong><ul>{% for x in s.limitations %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+        {% if s.deadlines %}<strong>Deadlines</strong><ul>{% for d in s.deadlines %}<li>{{ d.what }}{% if d.date %} &mdash; <strong>{{ d.date }}</strong>{% endif %}</li>{% endfor %}</ul>{% endif %}
+        {% if s.reporting_requirements %}<strong>Reporting</strong><ul>{% for x in s.reporting_requirements %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+        {% if s.points_to_confirm %}<strong>Points to confirm with the instructing party</strong><ul>{% for x in s.points_to_confirm %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+        {% if s.suggested_objective or s.suggested_scope %}
+        <div style="background:#faf6ea;border:1px solid #eadfb8;border-radius:6px;padding:8px 10px;margin-top:6px;">
+          {% if s.suggested_objective %}
+          <strong>Suggested objective</strong>
+          <p style="margin:2px 0 6px;">{{ s.suggested_objective }}</p>
+          <form method="post" action="{{ url_for('engbrief.apply_suggestion', engagement_id=engagement.id, instruction_id=item.id) }}" class="inline"><input type="hidden" name="target" value="objective"><button type="submit" class="btn small secondary">Add to Audit objective</button></form>
+          {% endif %}
+          {% if s.suggested_scope %}
+          <p style="margin:10px 0 0;"><strong>Suggested scope</strong></p>
+          <p style="margin:2px 0 6px;">{{ s.suggested_scope }}</p>
+          <form method="post" action="{{ url_for('engbrief.apply_suggestion', engagement_id=engagement.id, instruction_id=item.id) }}" class="inline"><input type="hidden" name="target" value="scope"><button type="submit" class="btn small secondary">Add to Scope</button></form>
+          {% endif %}
+          {% if s.limitations %}
+          <form method="post" action="{{ url_for('engbrief.apply_suggestion', engagement_id=engagement.id, instruction_id=item.id) }}" class="inline"><input type="hidden" name="target" value="limitations"><button type="submit" class="btn small secondary">Add limitations</button></form>
+          {% endif %}
+        </div>
+        {% endif %}
+      </div>
+    </details>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="empty-state" style="margin-top:10px;">No instruction documents uploaded yet.</div>
+  {% endif %}
+</div>

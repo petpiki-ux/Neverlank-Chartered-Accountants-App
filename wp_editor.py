@@ -17,6 +17,7 @@ from extensions import db
 from models import Document, DocumentTemplate, Engagement, TrialBalance, template_folder
 from config import Config
 import wp_docx
+import wp_merge
 import wp_xlsx
 
 wpedit_bp = Blueprint("wpedit", __name__, url_prefix="/working-papers")
@@ -74,7 +75,8 @@ def _fin_facts(engagement):
             r = rows.get(label)
             return r[k] if r else None
         out = {"revenue": cur("Revenue"), "revenue_prior": cur("Revenue", "prior"), "pbt": st["pl"]["profit_before_tax"]["current"],
-               "total_assets": st["sfp"]["total_assets"]["current"]}
+               "total_assets": st["sfp"]["total_assets"]["current"], "profit_for_year": st["pl"]["profit_for_year"]["current"],
+               "current_assets": st["sfp"]["ca_total"]["current"], "current_liabilities": st["sfp"]["cl_total"]["current"]}
         for sfx, k in (("", "current"), ("_prior", "prior")):
             rev = cur("Revenue", k)
             gp = cur("Gross profit", k)
@@ -99,6 +101,78 @@ def engagement_facts(engagement):
     }
 
 
+def merge_context(engagement):
+    """Everything a template's {{merge fields}} can ask for (see wp_merge.FIELDS), as {field: raw value}; a field with nothing to say is left out."""
+    import wp_merge
+    from models import ClientKeyPerson
+    client = engagement.client
+    facts = engagement_facts(engagement)
+    fin_facts = facts.get("fin") or {}
+    people = []
+    try:
+        people = [(p.full_name, p.role) for p in ClientKeyPerson.query.filter_by(client_id=engagement.client_id, status="Confirmed").order_by(ClientKeyPerson.id).all()]
+    except Exception:
+        db.session.rollback()
+    bankers = [b.strip() for b in ((getattr(client, "bankers", None) or "").replace(";", "\n").splitlines()) if b.strip()] if client else []
+    jurisdiction = activities = ""
+    try:
+        import financials as fin
+        jurisdiction = fin.jurisdiction_text(client) if client else ""
+        activities = fin.principal_activities_text(client) if client else ""
+    except Exception:
+        pass
+    try:
+        import brand_docs
+        paab = getattr(brand_docs, "FIRM_PAAB_NO", "")
+    except Exception:
+        paab = ""
+    pe = engagement.period_end
+    prior = None
+    if pe:
+        try:
+            prior = pe.replace(year=pe.year - 1)
+        except ValueError:
+            prior = pe.replace(year=pe.year - 1, day=28)
+    framework = engagement.reporting_framework or ""
+    try:
+        from models import REPORTING_FRAMEWORK_LABELS
+        framework = REPORTING_FRAMEWORK_LABELS.get(framework, framework)
+    except Exception:
+        pass
+    objective = scope = limitations = ""
+    try:
+        from engagement_brief import get_brief
+        b = get_brief(engagement.id)
+        one_line = lambda t: " ".join((t or "").split())
+        objective, scope, limitations = (one_line(b.objective), one_line(b.scope), one_line(b.limitations)) if b else ("", "", "")
+    except Exception:
+        db.session.rollback()
+    values = {
+        "audit_objective": objective, "audit_scope": scope, "audit_limitations": limitations,
+        "client_name": client.name if client else "", "client_address": getattr(client, "address", ""), "client_email": getattr(client, "email", ""),
+        "client_phone": getattr(client, "phone", ""), "client_contact": getattr(client, "contact_person", ""), "client_tin": getattr(client, "tin_number", ""),
+        "client_vat": getattr(client, "vat_number", ""), "client_company_number": getattr(client, "company_number", ""),
+        "client_industry": getattr(client, "industry", ""), "client_jurisdiction": jurisdiction, "client_activities": activities,
+        "client_bankers": "; ".join(bankers), "client_currency": getattr(client, "reporting_currency", ""),
+        "directors": ", ".join(n for n, r in people if r == "Director"), "company_secretary": ", ".join(n for n, r in people if r == "Company Secretary"),
+        "engagement_title": engagement.title, "engagement_type": engagement.type, "engagement_status": engagement.status,
+        "period_start": engagement.period_start, "period_end": pe, "prior_period_end": prior, "financial_year": str(pe.year) if pe else "",
+        "start_date": engagement.start_date, "deadline": engagement.deadline, "reporting_framework": framework,
+        "partner_name": engagement.partner.name if getattr(engagement, "partner", None) else "",
+        "manager_name": engagement.manager.name if getattr(engagement, "manager", None) else "",
+        "prepared_by": current_user.name, "today": date.today(),
+        "firm_name": "Neverlank Chartered Accountants", "firm_address": "2nd Floor, Michael House, 62 Nelson Mandela Avenue, Harare, Zimbabwe",
+        "firm_paab_no": paab,
+        "revenue": fin_facts.get("revenue"), "revenue_prior": fin_facts.get("revenue_prior"), "profit_before_tax": fin_facts.get("pbt"),
+        "profit_for_year": fin_facts.get("profit_for_year"), "total_assets": fin_facts.get("total_assets"),
+        "current_assets": fin_facts.get("current_assets"), "current_liabilities": fin_facts.get("current_liabilities"),
+        "gross_margin": fin_facts.get("gross_margin"), "gross_margin_prior": fin_facts.get("gross_margin_prior"),
+        "net_margin": fin_facts.get("net_margin"), "net_margin_prior": fin_facts.get("net_margin_prior"),
+        "current_ratio": fin_facts.get("current_ratio"), "current_ratio_prior": fin_facts.get("current_ratio_prior"),
+    }
+    return wp_merge.build_context(values)
+
+
 # ------------------------------------------------------------------ generate
 @wpedit_bp.route("/engagements/<int:engagement_id>/generate/<int:template_id>", methods=["POST"])
 @login_required
@@ -119,14 +193,21 @@ def generate(engagement_id, template_id):
     shutil.copyfile(src, dest)
     facts = engagement_facts(engagement)
     filled = 0
+    merge_note = ""
+    try:   # the template's own {{merge fields}} first; a failure here never stops the paper being made
+        report = wp_merge.merge_file(dest, merge_context(engagement))
+        filled += report.filled
+        merge_note = report.summary()
+    except Exception:
+        current_app.logger.exception("working paper merge failed")
     try:
         if ext == "docx":
             from docx import Document as DocxDocument
             d = DocxDocument(dest)
-            filled = wp_docx.prefill(d, facts)
+            filled += wp_docx.prefill(d, facts)
             wp_docx.save_atomic(d, dest)
         else:
-            filled = wp_xlsx.prefill(dest, facts)
+            filled += wp_xlsx.prefill(dest, facts)
     except Exception:
         current_app.logger.exception("working paper prefill failed")
     version = Document.query.filter_by(engagement_id=engagement.id, original_filename=name, category=CATEGORY).count() + 1
@@ -136,7 +217,29 @@ def generate(engagement_id, template_id):
     db.session.add(doc)
     db.session.commit()
     flash(f"{tpl.ref_code} generated for {client_name}" + (f" - {filled} field(s) filled in from the engagement." if filled else "."), "success")
+    if merge_note and (report.empty or report.unknown):
+        flash("Merge fields: " + merge_note + ". These were left as they are in the paper.", "info")
     return redirect(url_for("wpedit.edit", doc_id=doc.id))
+
+
+@wpedit_bp.route("/merge-fields")
+@login_required
+def merge_fields():
+    """The list of {{merge fields}} a Word/Excel template can use, with the starter templates."""
+    groups = {}
+    for name, group, what in wp_merge.FIELDS:
+        groups.setdefault(group, []).append((name, what))
+    return render_template("wp_editor/merge_fields.html", groups=groups)
+
+
+@wpedit_bp.route("/merge-fields/starter/<kind>")
+@login_required
+def merge_starter(kind):
+    from flask import send_file
+    if kind not in ("docx", "xlsx"):
+        abort(404)
+    buf = wp_merge.starter_docx() if kind == "docx" else wp_merge.starter_xlsx()
+    return send_file(buf, as_attachment=True, download_name=f"Neverlank_working_paper_starter.{kind}")
 
 
 @wpedit_bp.route("/<int:doc_id>/rebuild-from-template", methods=["POST"])
