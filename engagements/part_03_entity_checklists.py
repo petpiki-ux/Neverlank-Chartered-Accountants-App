@@ -867,6 +867,9 @@ WORKPAPER_KIND_TABS = {
     "engagement_checklist": "checklist",
     "substantive_procedures_docx": "substantive",
     "substantive_procedures_xlsx": "substantive",
+    "risk_plan_docx": "risks",           # Audit Engine working papers (wp_engine.py), filed on the Risks tab
+    "risk_plan_xlsx": "risks",
+    "lead_schedules_xlsx": "risks",
 }
 
 

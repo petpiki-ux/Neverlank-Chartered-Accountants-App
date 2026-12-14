@@ -170,7 +170,15 @@ def merge_context(engagement):
         "net_margin": fin_facts.get("net_margin"), "net_margin_prior": fin_facts.get("net_margin_prior"),
         "current_ratio": fin_facts.get("current_ratio"), "current_ratio_prior": fin_facts.get("current_ratio_prior"),
     }
-    return wp_merge.build_context(values)
+    try:   # the Audit Engine's figures (materiality, counts) and the repeating tables (risks, procedures, flags, trial balance, people)
+        import wp_engine
+        values.update(wp_engine.engine_fields(engagement))
+        ctx = wp_merge.build_context(values)
+        ctx.update(wp_engine.collections_for(engagement))
+        return ctx
+    except Exception:
+        db.session.rollback()
+        return wp_merge.build_context(values)
 
 
 # ------------------------------------------------------------------ generate
@@ -229,7 +237,7 @@ def merge_fields():
     groups = {}
     for name, group, what in wp_merge.FIELDS:
         groups.setdefault(group, []).append((name, what))
-    return render_template("wp_editor/merge_fields.html", groups=groups)
+    return render_template("wp_editor/merge_fields.html", groups=groups, collections=wp_merge.COLLECTIONS)
 
 
 @wpedit_bp.route("/merge-fields/starter/<kind>")

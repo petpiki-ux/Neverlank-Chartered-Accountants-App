@@ -183,7 +183,7 @@ def analyse(engagement):
         g = lambda k: t.get(k, 0.0)
         revenue, cos = g("revenue"), g("cost_of_sales")
         gp = revenue - cos
-        pbt = revenue + g("other_income") - cos - g("distribution_costs") - g("admin_expenses") - g("other_expenses") - g("finance_costs")
+        pbt = revenue + g("other_income") - cos - g("distribution_costs") - g("admin_expenses") - g("other_expenses") - g("depreciation_amortisation") - g("finance_costs")
         assets = sum(g(k) for k in ("ppe", "intangible_assets", "investment_property", "long_term_investments", "deferred_tax_asset",
                                     "other_noncurrent_assets", "inventories", "trade_receivables", "other_current_assets", "cash"))
         cur_assets = sum(g(k) for k in ("inventories", "trade_receivables", "other_current_assets", "cash"))
@@ -192,7 +192,7 @@ def analyse(engagement):
         cur_liabs = sum(g(k) for k in ("trade_payables", "short_term_borrowings", "current_tax_payable", "short_term_provisions", "other_current_liabilities"))
         borrowings = g("long_term_borrowings") + g("short_term_borrowings")
         return {"revenue": revenue, "cost_of_sales": cos, "gross_profit": gp, "other_income": g("other_income"),
-                "operating_expenses": g("distribution_costs") + g("admin_expenses") + g("other_expenses"), "other_expenses": g("other_expenses"),
+                "operating_expenses": g("distribution_costs") + g("admin_expenses") + g("other_expenses") + g("depreciation_amortisation"), "other_expenses": g("other_expenses"),
                 "finance_costs": g("finance_costs"), "depreciation": g("depreciation_amortisation"), "profit_before_tax": pbt,
                 "income_tax": g("income_tax_expense"), "profit_after_tax": pbt - g("income_tax_expense"),
                 "receivables": g("trade_receivables"), "inventories": g("inventories"), "payables": g("trade_payables"), "cash": g("cash"),

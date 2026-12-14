@@ -24,6 +24,24 @@
   </table>
 </div>
 
+<div class="card">
+  <h3 class="mt-0">Repeating tables: a row for every risk, procedure, flag or account</h3>
+  <p class="muted" style="font-size:12.5px;">Put the fields below in <strong>one</strong> row of a Word table, or one row of an Excel sheet. When the paper is generated that row is repeated once for every item. All the fields in a row must belong to the same list. If the list is empty the row shows a dash. In Excel, formulas in the row follow their own row, and a total that adds up the row (for example <code>=SUM(D7:D7)</code>) grows to cover all of them. <code>{{ '{{list.n}}' }}</code> numbers the rows 1, 2, 3, and the filters <code>|upper</code>, <code>|lower</code>, <code>|title</code> work here too. Download the Word or Excel starter above to see one.</p>
+</div>
+{% for cname, spec in collections.items() %}
+<div class="card">
+  <h3 class="mt-0">{{ cname }} <span class="muted" style="font-size:13px;font-weight:normal;">&mdash; {{ spec[0] }}</span></h3>
+  <table>
+    <thead><tr><th style="width:260px;">Type this</th><th>Fills in</th></tr></thead>
+    <tbody>
+      {% for f, what in spec[1] %}
+      <tr><td><code>{{ '{{' }}{{ cname }}.{{ f }}{{ '}}' }}</code></td><td>{{ what }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endfor %}
+
 {% for group, items in groups.items() %}
 <div class="card">
   <h3 class="mt-0">{{ group }}</h3>

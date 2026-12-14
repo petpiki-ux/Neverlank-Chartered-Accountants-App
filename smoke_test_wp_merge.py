@@ -102,5 +102,53 @@ for kind, fn in (("docx", M.starter_docx), ("xlsx", M.starter_xlsx)):
     check("starter " + kind + " uses known fields only", not u_ and len(f_) >= 6)
     rep_ = M.merge_file(p_, ctx)
     check("starter " + kind + " merges", rep_.filled >= 4)
+
+# ---- repeating tables (collections)
+ctx2 = M.build_context({"client_name": "Acme (Pvt) Ltd"})
+ctx2["@risks"] = [{"ref": "R1", "area": "Revenue", "description": "Revenue overstated", "rating": "High"}, {"ref": "R2", "area": "Cash", "description": "Cash may not exist", "rating": "Low"},
+                  {"ref": "R3", "area": "Payroll", "description": "Ghost employees", "rating": "Medium"}]
+ctx2["@tb"] = [{"account": "Bank", "debit": 100.0, "credit": 0.0}, {"account": "Sales", "debit": 0.0, "credit": 250.5}, {"account": "Stock", "debit": 40.0, "credit": 0.0}]
+ctx2["@flags"] = []
+d = Document()
+d.add_paragraph("Client {{client_name}}")
+t = d.add_table(rows=2, cols=3); t.style = "Table Grid"
+for c, h in zip(t.rows[0].cells, ("Ref", "Area", "Risk")): c.text = h
+for c, h in zip(t.rows[1].cells, ("{{risks.ref}}", "{{risks.area|upper}}", "{{risks.description}}")): c.text = h
+t2 = d.add_table(rows=2, cols=2)
+t2.rows[0].cells[0].text, t2.rows[0].cells[1].text = "Level", "Found"
+t2.rows[1].cells[0].text, t2.rows[1].cells[1].text = "{{flags.severity}}", "{{flags.text}}"
+d.add_paragraph("Stray {{risks.area}} outside a table")
+rp = os.path.join(tmp, "rep.docx"); d.save(rp)
+found, unknown = M.scan(rp)
+check("scan: collection fields count as used", {"risks.ref", "risks.area", "risks.description"} <= found and "risks.ref" not in unknown)
+rep = M.merge_file(rp, ctx2)
+o = Document(rp)
+check("word: a table row for every item", len(o.tables[0].rows) == 4 and [r.cells[0].text for r in o.tables[0].rows[1:]] == ["R1", "R2", "R3"])
+check("word: filter applied in a repeated row", o.tables[0].rows[2].cells[1].text == "CASH")
+check("word: an empty collection keeps one row with a dash", len(o.tables[1].rows) == 2 and o.tables[1].rows[1].cells[0].text == "—")
+check("word: report counts the rows made", rep.rows == 3)
+check("word: a stray collection field is reported as unknown", any("risks" in str(u) for u in rep.unknown))
+check("word: stray field outside a table left as it was", "{{risks.area}}" in "\n".join(p.text for p in o.paragraphs))
+wb = openpyxl.Workbook(); ws = wb.active
+ws["A1"], ws["B1"], ws["C1"], ws["D1"] = "Account", "Dr", "Cr", "Net"
+ws["A2"], ws["B2"], ws["C2"], ws["D2"] = "{{tb.account}}", "{{tb.debit}}", "{{tb.credit}}", "=B2-C2"
+ws["A3"], ws["D3"] = "Total", "=SUM(D2:D2)"
+ws["A5"], ws["D5"] = "After", "=D3*2"
+ws["B2"].number_format = "#,##0.00"
+ws.merge_cells("A6:B6"); ws["A6"] = "merged below"
+xp = os.path.join(tmp, "rep.xlsx"); wb.save(xp)
+M.merge_file(xp, ctx2)
+w = openpyxl.load_workbook(xp).active
+check("xlsx: a row for every item", [w.cell(row=r, column=1).value for r in (2, 3, 4)] == ["Bank", "Sales", "Stock"] and w["A5"].value == "Total")
+check("xlsx: numbers stay numbers", w["B2"].value == 100.0 and w["C3"].value == 250.5 and w["B2"].number_format == "#,##0.00")
+check("xlsx: formula in the repeated row follows its row", w["D2"].value == "=B2-C2" and w["D3"].value == "=B3-C3" and w["D4"].value == "=B4-C4")
+check("xlsx: the total grows to cover every row", w["D5"].value == "=SUM(D2:D4)")
+check("xlsx: formulas below move with the rows", w["D7"].value == "=D5*2" and w["A7"].value == "After")
+check("xlsx: merged range moved", "A8:B8" in [str(m) for m in w.merged_cells.ranges])
+for kind, fn in (("docx", M.starter_docx), ("xlsx", M.starter_xlsx)):
+    p_ = os.path.join(tmp, "starter2." + kind)
+    open(p_, "wb").write(fn().getvalue())
+    f_, u_ = M.scan(p_)
+    check("starter " + kind + " shows a repeating table", any("." in x for x in f_))
 print("ALL PASSED" if not fails else "FAILED: %s" % fails)
 sys.exit(1 if fails else 0)

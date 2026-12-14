@@ -4,6 +4,7 @@
 {% else %}
   {% include 'engagements/_risk_engine.html' %}
   {% include 'engagements/_planned_procedures.html' %}
+  {% include 'engagements/_wp_engine.html' %}
   {% if risk_assessment and risk_assessment.rating %}
   <div class="stat-grid">
     <div class="stat-card"><div class="num">{{ risk_assessment.likelihood }}</div><div class="label">{% if is_forensic_risk %}Fraud risk (1-5){% else %}Likelihood (1-5){% endif %}</div></div>

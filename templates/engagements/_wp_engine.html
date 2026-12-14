@@ -1,0 +1,35 @@
+{# Engagement page, Risks tab: working papers built from the Audit Engine's own data. Included by tabs/risks.html after the planned procedures. #}
+<div class="card" id="wp-engine">
+  <h3 class="mt-0">Audit Engine &mdash; working papers</h3>
+  <p class="muted" style="font-size:12.5px;">Built by the app from this engagement's own data, in the firm's design, and filed under Working Papers with review and partner sign-off like every other generated paper. The Excel papers carry live formulas, so what you change in them recalculates. No AI is involved.</p>
+  <table>
+    <thead><tr><th style="width:34%;">Paper</th><th>What it holds</th><th style="width:150px;"></th></tr></thead>
+    <tbody>
+      <tr>
+        <td><strong>Risk assessment &amp; audit plan</strong> (Word)</td>
+        <td class="muted" style="font-size:12.5px;">Objective and scope, materiality, key figures, flags, the accepted risks and every planned procedure, plan checks and sign-off. Opens in the app's editor.</td>
+        <td><form method="post" action="{{ url_for('wpgen.generate_risk_plan_docx', engagement_id=engagement.id) }}" class="inline"><button type="submit" class="btn small gold">Generate &amp; file</button></form></td>
+      </tr>
+      <tr>
+        <td colspan="3" style="padding-top:0;border-top:none;">{{ filed_workpapers('risk_plan_docx') }}</td>
+      </tr>
+      <tr>
+        <td><strong>Risk assessment &amp; audit plan</strong> (Excel)</td>
+        <td class="muted" style="font-size:12.5px;">Risk register (score and rating by formula), procedures with progress, key figures and ratios by formula. The rating thresholds are cells you can change.</td>
+        <td><form method="post" action="{{ url_for('wpgen.generate_risk_plan_xlsx', engagement_id=engagement.id) }}" class="inline"><button type="submit" class="btn small gold">Generate &amp; file</button></form></td>
+      </tr>
+      <tr>
+        <td colspan="3" style="padding-top:0;border-top:none;">{{ filed_workpapers('risk_plan_xlsx') }}</td>
+      </tr>
+      <tr>
+        <td><strong>Lead schedules by audit area</strong> (Excel)</td>
+        <td class="muted" style="font-size:12.5px;">One sheet per area from the trial balance: prior year, movement, audit adjustments, final balance, a flag where the movement reaches performance materiality, and a check that every account is on a schedule and the trial balance balances.</td>
+        <td><form method="post" action="{{ url_for('wpgen.generate_lead_schedules_xlsx', engagement_id=engagement.id) }}" class="inline"><button type="submit" class="btn small gold">Generate &amp; file</button></form></td>
+      </tr>
+      <tr>
+        <td colspan="3" style="padding-top:0;border-top:none;">{{ filed_workpapers('lead_schedules_xlsx') }}</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="muted" style="font-size:12px;margin:8px 0 0;">To use the same data in your own Word or Excel template (a table row for every risk, procedure, flag or account), see <a href="{{ url_for('wpedit.merge_fields') }}">Merge fields</a>. The ready-made audit templates are added from Document Templates.</p>
+</div>

@@ -67,11 +67,72 @@ FIELDS = [
     ("net_margin_prior", "Figures", "Net profit margin, prior year (%)"),
     ("current_ratio", "Figures", "Current ratio, current year"),
     ("current_ratio_prior", "Figures", "Current ratio, prior year"),
+    ("materiality_overall", "Audit Engine", "Overall materiality (Planning tab)"),
+    ("materiality_performance", "Audit Engine", "Performance materiality"),
+    ("materiality_trivial", "Audit Engine", "Clearly trivial threshold"),
+    ("risks_count", "Audit Engine", "Number of accepted risks on the risk register"),
+    ("significant_risks_count", "Audit Engine", "Number of significant and fraud risks"),
+    ("procedures_count", "Audit Engine", "Number of planned procedures"),
+    ("procedures_done", "Audit Engine", "Number of planned procedures marked done"),
 ]
 FIELD_NAMES = {f[0] for f in FIELDS}
 
+# Repeating tables: a table row (Word) or sheet row (Excel) that holds {{collection.field}} is repeated once per item, e.g. a row with
+# {{risks.area}} and {{risks.description}} becomes one row per accepted risk. The data comes from wp_editor.merge_context ("@name" keys).
+# name: (what it is, [(field, what it holds)]). "n" (1, 2, 3 ...) is available in every collection.
+COLLECTIONS = {
+    "risks": ("Accepted risks on the risk register (Risks tab), highest rating first", [
+        ("ref", "R1, R2 ..."), ("area", "Audit area"), ("description", "The risk"), ("assertions", "Assertions it relates to"),
+        ("type", "Ordinary, Significant, Fraud risk or Going concern"), ("likelihood", "1-5"), ("impact", "1-5"), ("score", "Likelihood x impact"),
+        ("rating", "High, Medium or Low"), ("response", "Planned response"), ("evidence", "Evidence and how it was scored")]),
+    "procedures": ("Planned procedures for the accepted risks (Risks tab)", [
+        ("ref", "R1.1, R1.2 ..."), ("risk", "The risk it answers"), ("area", "Audit area"), ("procedure", "The procedure"), ("kind", "Test of details, Analytical procedure ..."),
+        ("assertions", "Assertions covered"), ("sample", "Sample size"), ("sample_basis", "How the sample was worked out"), ("assigned_to", "Who does it"),
+        ("due", "Due date"), ("status", "Status"), ("conclusion", "Conclusion"), ("note", "What was done and found"), ("wp_ref", "Working paper reference"),
+        ("prepared_by", "Done by"), ("reviewed_by", "Reviewed by")]),
+    "flags": ("Flags raised by the app's own review of the trial balance", [
+        ("area", "Audit area"), ("severity", "Serious, Attention or Note"), ("text", "What was found")]),
+    "tb": ("Trial balance accounts (current and prior year)", [
+        ("code", "Account code"), ("account", "Account name"), ("category", "Statement line it is mapped to"), ("debit", "Current-year debit"),
+        ("credit", "Current-year credit"), ("net", "Current-year balance (debit positive)"), ("prior_net", "Prior-year balance"), ("change", "Movement")]),
+    "people": ("Confirmed directors, secretary and other key people of the client", [
+        ("name", "Name"), ("role", "Role")]),
+}
+_ROW_TOKEN = re.compile(r"\{\{\s*([A-Za-z]\w*)\.([A-Za-z]\w*)\s*(?:\|\s*(\w+)\s*)?\}\}")
+
+
+def collection_fields(name):
+    return {"n"} | {f for f, _ in COLLECTIONS[name][1]}
+
+
+def _item_text(value):
+    """The printed form of one value of one row."""
+    if value in (None, ""):
+        return ""
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, (dtm.date, dtm.datetime)):
+        return _long_date(value)
+    if isinstance(value, float):
+        return f"{round(value):,}"
+    if isinstance(value, int):
+        return str(value)
+    return str(value)
+
+
+def _row_tokens(texts):
+    """The {{collection.field}} tokens in these paragraph/cell texts: ([(raw, collection, field, filter)], problem) where problem is None or a name."""
+    found, colls = [], set()
+    for t in texts:
+        for m in _ROW_TOKEN.finditer(t or ""):
+            c, f = m.group(1).lower(), m.group(2).lower()
+            if c in COLLECTIONS and f in collection_fields(c):
+                found.append((m.group(0), c, f, m.group(3)))
+                colls.add(c)
+    return found, colls
+
 _TOKEN = re.compile(r"\{\{\s*([A-Za-z][\w \-\.]*?)\s*(?:\|\s*(\w+)\s*)?\}\}")
-_MONEY = {"revenue", "revenue_prior", "profit_before_tax", "profit_for_year", "total_assets", "current_assets", "current_liabilities"}
+_MONEY = {"materiality_overall", "materiality_performance", "materiality_trivial", "revenue", "revenue_prior", "profit_before_tax", "profit_for_year", "total_assets", "current_assets", "current_liabilities"}
 _PERCENT = {"gross_margin", "gross_margin_prior", "net_margin", "net_margin_prior"}
 _RATIO = {"current_ratio", "current_ratio_prior"}
 _DATES = {"period_start", "period_end", "prior_period_end", "start_date", "deadline"}
@@ -133,17 +194,21 @@ class Report:
         self.used = set()        # field names that were filled
         self.empty = set()       # known fields with no data yet (left as they were)
         self.unknown = set()     # {{names}} that are not fields (left as they were)
+        self.rows = 0            # table rows made from {{collection.field}} rows
 
     def add(self, other):
         self.filled += other.filled
         self.used |= other.used
         self.empty |= other.empty
         self.unknown |= other.unknown
+        self.rows += other.rows
 
     def summary(self):
         bits = []
         if self.filled:
             bits.append(f"{self.filled} merge field(s) filled in")
+        if self.rows:
+            bits.append(f"{self.rows} table row(s) made from the data")
         if self.empty:
             bits.append("no data yet for " + ", ".join(sorted(self.empty)))
         if self.unknown:
@@ -300,6 +365,54 @@ def _merge_content_controls(root, ctx, rep):
         rep.used.add(name)
 
 
+def _direct_paragraphs(tr):
+    """The paragraphs written straight in this row's cells (not those of a table nested inside a cell)."""
+    out = []
+    for tc in tr.findall(_W + "tc"):
+        out.extend(tc.findall(_W + "p"))
+    return out
+
+
+def _expand_rows_docx(root, ctx, rep):
+    """A table row holding {{collection.field}} becomes one row per item of that collection."""
+    from copy import deepcopy
+    import wp_docx
+    for tr in list(root.iter(_W + "tr")):
+        paras = _direct_paragraphs(tr)
+        texts = [_para_text(p) for p in paras]
+        if not any("{{" in t for t in texts):
+            continue
+        tokens, colls = _row_tokens(texts)
+        if len(colls) != 1:
+            continue                       # none, or two collections in one row: the general pass reports the odd ones
+        coll = next(iter(colls))
+        items = ctx.get("@" + coll)
+        if items is None:
+            continue
+        parent = tr.getparent()
+        if parent is None:
+            continue
+        rows = items if items else [None]
+        for i, item in enumerate(rows, start=1):
+            clone = deepcopy(tr)
+            for p in _direct_paragraphs(clone):
+                full = _para_text(p)
+                mapping = {}
+                for raw, c, f, flt in _row_tokens([full])[0]:
+                    if item is None:
+                        mapping[raw] = "—"
+                    else:
+                        value = i if f == "n" else item.get(f)
+                        mapping[raw] = _apply_filter(_item_text(value), flt)
+                if mapping:
+                    wp_docx._replace_in_para(p, dict(sorted(mapping.items(), key=lambda kv: -len(kv[0]))))
+            tr.addprevious(clone)
+        parent.remove(tr)
+        rep.rows += len(items)
+        rep.filled += max(1, len(items))
+        rep.used.update(f"{c}.{f}" for _, c, f, _ in tokens)
+
+
 def merge_docx_document(doc, ctx):
     """Merges one python-docx Document in place; returns a Report."""
     rep = Report()
@@ -313,6 +426,7 @@ def merge_docx_document(doc, ctx):
             except Exception:
                 pass
     for root in roots:
+        _expand_rows_docx(root, ctx, rep)
         _merge_content_controls(root, ctx, rep)
         for p in _paragraph_elements(root):
             _merge_fields_in_para(p, ctx, rep)
@@ -321,8 +435,107 @@ def merge_docx_document(doc, ctx):
 
 
 # ------------------------------------------------------------------ Excel
+_REF = re.compile(r"(?<![A-Za-z0-9_!'.\"])(\$?[A-Z]{1,3}\$?)(\d+)(?::(\$?[A-Z]{1,3}\$?)(\d+))?(?![\w(])")
+
+
+def _shift_formula(formula, at_row, d):
+    """Rows below `at_row` move down by d; a range that ends on or below at_row grows by d (the repeated row is inside it)."""
+    def sub(m):
+        c1, r1, c2, r2 = m.group(1), int(m.group(2)), m.group(3), m.group(4)
+        if c2 is None:
+            return f"{c1}{r1 + d if r1 > at_row else r1}"
+        r1n = r1 + d if r1 > at_row else r1
+        r2n = int(r2) + d if int(r2) >= at_row else int(r2)
+        return f"{c1}{r1n}:{c2}{r2n}"
+    return _REF.sub(sub, formula)
+
+
+def _row_formula(formula, row, i):
+    """The formula of the repeated row's copy number i (0 = the template row): references to cells of the template's own row move with it."""
+    def sub(m):
+        c1, r1, c2, r2 = m.group(1), int(m.group(2)), m.group(3), m.group(4)
+        if c2 is None:
+            return f"{c1}{r1 + i}" if r1 == row else m.group(0)
+        if r1 == row and int(r2) == row:
+            return f"{c1}{r1 + i}:{c2}{int(r2) + i}"
+        return m.group(0)
+    return _REF.sub(sub, formula)
+
+
+def _expand_rows_xlsx(ws, ctx, rep):
+    from copy import copy
+    r = 1
+    guard = 0
+    while r <= ws.max_row and guard < 500:
+        guard += 1
+        cells = [c for c in ws[r] if type(c).__name__ != "MergedCell" and isinstance(c.value, str) and "{{" in c.value and not c.value.startswith("=")]
+        tokens, colls = _row_tokens([c.value for c in cells])
+        if len(colls) != 1:
+            r += 1
+            continue
+        coll = next(iter(colls))
+        items = ctx.get("@" + coll)
+        if items is None:
+            r += 1
+            continue
+        rows = items if items else [None]
+        d = len(rows) - 1
+        if d > 0:
+            for cell_row in ws.iter_rows(min_row=1, max_row=ws.max_row):       # formulas anywhere on this sheet follow the rows that moved
+                for c in cell_row:
+                    if type(c).__name__ != "MergedCell" and isinstance(c.value, str) and c.value.startswith("="):
+                        c.value = _shift_formula(c.value, r, d)
+        template = [(c.column, c.value, copy(c._style)) for c in ws[r] if type(c).__name__ != "MergedCell"]
+        height = ws.row_dimensions[r].height
+        if d > 0:
+            merged_below = [m for m in ws.merged_cells.ranges if m.min_row > r]
+            for m in merged_below:
+                ws.merged_cells.remove(m)
+            ws.insert_rows(r + 1, d)
+            for m in merged_below:
+                m.shift(row_shift=d)
+                ws.merged_cells.add(m)
+        for i, item in enumerate(rows):
+            for col, value, style in template:
+                c = ws.cell(row=r + i, column=col)
+                c._style = copy(style)
+                if not (isinstance(value, str) and "{{" in value):
+                    if isinstance(value, str) and value.startswith("=") and i > 0:
+                        c.value = _row_formula(value, r, i)          # a formula in the repeated row follows its own row
+                    else:
+                        c.value = value if i == 0 else None
+                    continue
+                toks = _row_tokens([value])[0]
+                whole = _ROW_TOKEN.fullmatch(value.strip())
+                if item is None:
+                    c.value = _ROW_TOKEN.sub("—", value)
+                elif whole and not whole.group(3) and any(t[0] == whole.group(0) for t in toks):
+                    f = whole.group(2).lower()
+                    raw = (i + 1) if f == "n" else item.get(f)
+                    c.value = raw if isinstance(raw, (int, float, dtm.date, dtm.datetime)) and not isinstance(raw, bool) else _item_text(raw)
+                    if isinstance(raw, float) and c.number_format == "General":
+                        c.number_format = "#,##0;(#,##0)"
+                    if isinstance(raw, (dtm.date, dtm.datetime)):
+                        c.number_format = "dd mmm yyyy"
+                else:
+                    def sub(m, item=item, i=i):
+                        c_, f = m.group(1).lower(), m.group(2).lower()
+                        if c_ != coll or f not in collection_fields(coll):
+                            return m.group(0)
+                        return _apply_filter(_item_text((i + 1) if f == "n" else item.get(f)), m.group(3))
+                    c.value = _ROW_TOKEN.sub(sub, value)
+            if height:
+                ws.row_dimensions[r + i].height = height
+        rep.rows += len(items)
+        rep.filled += max(1, len(items))
+        rep.used.update(f"{c}.{f}" for _, c, f, _ in tokens)
+        r += len(rows)
+
+
 def merge_workbook(wb, ctx):
     rep = Report()
+    for ws in wb.worksheets:
+        _expand_rows_xlsx(ws, ctx, rep)
     for ws in wb.worksheets:
         for row in ws.iter_rows():
             for c in row:
@@ -425,6 +638,8 @@ def scan(path):
     ext = path.rsplit(".", 1)[-1].lower()
     found, unknown = set(), set()
     full_ctx = {n: "x" for n in FIELD_NAMES}
+    for cname, (_, fields) in COLLECTIONS.items():
+        full_ctx["@" + cname] = [{f: "x" for f, _ in fields}]
     import tempfile, shutil, os
     fd, tmp = tempfile.mkstemp(suffix="." + ext)
     os.close(fd)
@@ -478,6 +693,16 @@ def starter_docx():
         for run in row[0].paragraphs[0].runs:
             run.bold = True
     d.add_paragraph()
+    d.add_paragraph("Risks (one table row is made for every accepted risk; keep the middle row, it holds the fields):")
+    rt = d.add_table(rows=2, cols=4)
+    rt.style = "Table Grid"
+    for c, txt in zip(rt.rows[0].cells, ("Ref", "Area", "Risk", "Rating")):
+        c.text = txt
+        for run in c.paragraphs[0].runs:
+            run.bold = True
+    for c, txt in zip(rt.rows[1].cells, ("{{risks.ref}}", "{{risks.area}}", "{{risks.description}}", "{{risks.rating}}")):
+        c.text = txt
+    d.add_paragraph()
     d.add_paragraph("Objective: ")
     d.add_paragraph("Work performed: ")
     d.add_paragraph("Conclusion: ")
@@ -516,6 +741,15 @@ def starter_xlsx():
         ws.cell(row=i, column=2, value=b)
     ws.column_dimensions["A"].width = 24
     ws.column_dimensions["B"].width = 42
+    ws["A13"] = "Trial balance (one row is made for every account; the total follows by itself)"
+    ws["A13"].font = Font(bold=True, color=_NAVY)
+    for c, txt in enumerate(("Account", "Debit", "Credit", "Balance"), start=1):
+        ws.cell(row=14, column=c, value=txt).font = Font(bold=True, color=_NAVY)
+    ws["A15"], ws["B15"], ws["C15"], ws["D15"] = "{{tb.account}}", "{{tb.debit}}", "{{tb.credit}}", "=B15-C15"
+    ws["A16"], ws["D16"] = "Total", "=SUM(D15:D15)"
+    ws["A16"].font = Font(bold=True)
+    ws.column_dimensions["C"].width = 16
+    ws.column_dimensions["D"].width = 16
     fs = wb.create_sheet("Merge fields")
     for c, txt in enumerate(("Field name (put it between double curly brackets)", "Fills in", "Group"), start=1):
         cell = fs.cell(row=1, column=c, value=txt)

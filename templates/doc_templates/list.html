@@ -19,6 +19,9 @@
       <button type="submit" class="btn secondary">Add Managing Partner signature to letters</button>
     </form>
     {% endif %}
+    <form method="post" action="{{ url_for('wptpl.install_ready_made') }}" style="display:inline;" onsubmit="return confirm('Add the ready-made audit templates (planning memorandum, going concern, confirmation letters, misstatements schedule, completion memorandum, audit plan tracker, lead schedule)? Any that are already in the library are skipped.');">
+      <button type="submit" class="btn secondary">Add ready-made audit templates</button>
+    </form>
     <a href="{{ url_for('doc_templates.new_template') }}" class="btn gold">+ New Template</a>
   </div>
   {% endif %}
