@@ -715,6 +715,11 @@ def decide(engagement_id, risk_id, action):
     _engagement_or_403(engagement_id)
     risk = _risk_or_404(engagement_id, risk_id)
     if action == "delete":
+        try:
+            from procedure_plan import RiskProcedure          # the planned procedures that answered this risk go with it
+            RiskProcedure.query.filter_by(risk_id=risk.id).delete()
+        except ImportError:
+            pass
         db.session.delete(risk)
         db.session.commit()
         flash("Risk removed.", "info")

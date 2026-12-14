@@ -960,6 +960,8 @@ def create_app():
     app.register_blueprint(brief_bp)
     from risk_engine import riskeng_bp       # Audit Engine: risk assessment built from the trial balance on the Risks tab
     app.register_blueprint(riskeng_bp)
+    from procedure_plan import procplan_bp  # Audit Engine: planned procedures built from the accepted risks (Risks tab)
+    app.register_blueprint(procplan_bp)
     from tax_reports import taxreports_bp
     app.register_blueprint(taxreports_bp)
     from news_watch import news_bp

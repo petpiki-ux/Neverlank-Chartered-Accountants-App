@@ -1,0 +1,110 @@
+{# Engagement page, Risks tab: planned audit procedures built from the accepted risks. Included by tabs/risks.html after the risk engine. #}
+{% set pc = procplan_ctx(engagement) %}
+{% set plan = pc.plan %}
+{% set t = plan.totals %}
+<div class="card" id="planned-procedures">
+  <h3 class="mt-0">Audit Engine &mdash; planned procedures</h3>
+  <p class="muted" style="font-size:12.5px;">The app builds the response to every <strong>accepted</strong> risk from the firm's procedure library, matched on the risk's area, assertions and whether it is significant. It works out each sample size from the balance, the materiality and the risk rating, and checks the plan against the audit standard's own rules: every risk has a response, a significant or fraud risk has a test of details, every assertion is covered, and finished work has a conclusion and a review. No AI is involved and nothing leaves the system.</p>
+  <form method="post" action="{{ url_for('procplan.build', engagement_id=engagement.id) }}" class="inline"><button type="submit" class="btn gold">{{ 'Add missing procedures from accepted risks' if t.procedures else 'Build planned procedures from accepted risks' }}</button></form>
+  {% if t.procedures %}
+  <form method="post" action="{{ url_for('procplan.recalc', engagement_id=engagement.id) }}" class="inline"><button type="submit" class="btn small secondary" title="Use after materiality or the trial balance changes. Finished procedures are never changed.">Recalculate sample sizes</button></form>
+  <a href="{{ url_for('procplan.export_xlsx', engagement_id=engagement.id) }}" class="btn small secondary">Download as Excel</a>
+  {% endif %}
+  {% if not t.risks %}<p class="muted" style="margin-top:10px;">Nothing to plan yet: accept the risks above that apply to this engagement, then build the procedures.</p>{% endif %}
+
+  {% if t.risks %}
+  <div class="stat-grid" style="margin-top:12px;">
+    <div class="stat-card"><div class="num">{{ t.procedures }}</div><div class="label">Planned procedures</div></div>
+    <div class="stat-card"><div class="num">{{ t.progress }}%</div><div class="label">Done ({{ t.done }} of {{ t.procedures }})</div></div>
+    <div class="stat-card{% if t.uncovered %} danger{% endif %}"><div class="num">{{ t.uncovered }}</div><div class="label">Risks with no response</div></div>
+    <div class="stat-card{% if t.overdue %} danger{% endif %}"><div class="num">{{ t.overdue }}</div><div class="label">Overdue</div></div>
+    <div class="stat-card"><div class="num">{{ t.unassigned }}</div><div class="label">Unassigned</div></div>
+    <div class="stat-card"><div class="num">{{ t.awaiting_review }}</div><div class="label">Awaiting review</div></div>
+  </div>
+
+  {% if plan.issues %}
+  <div style="border:1px solid #e0b4b4;background:#fff7f7;border-radius:6px;padding:8px 12px;margin-top:6px;">
+    <strong style="color:#b00020;">The plan is not complete ({{ plan.issues|length }})</strong>
+    <ul style="margin:6px 0 0;">{% for i in plan.issues %}<li style="font-size:13px;"><strong>{{ i.risk.area }}:</strong> {{ i.risk.description[:110] }}{% if i.risk.description|length > 110 %}&hellip;{% endif %} &mdash; {{ i.text }}</li>{% endfor %}</ul>
+  </div>
+  {% elif t.procedures %}
+  <p style="color:#1b6e3a;font-size:13px;margin-top:6px;">&#10003; Every accepted risk has a response, significant risks have a test of details, and every assertion is covered.</p>
+  {% endif %}
+  {% if t.unresolved %}<p style="color:#b00020;font-size:13px;margin:6px 0 0;">{{ t.unresolved }} procedure(s) ended with unresolved exceptions: evaluate them as misstatements before the audit is concluded.</p>{% endif %}
+  {% if t.orphans %}<p class="muted" style="font-size:12px;margin:6px 0 0;">{{ t.orphans }} procedure(s) belong to risks that are no longer accepted; they are kept but not counted.</p>{% endif %}
+
+  {% if t.unassigned and pc.team %}
+  <form method="post" action="{{ url_for('procplan.assign_bulk', engagement_id=engagement.id) }}" class="form-row" style="align-items:flex-end;margin-top:10px;">
+    <div><label>Assign every unassigned procedure to</label><select name="user_id">{% for u in pc.team %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}</select></div>
+    <div><label>Due</label><input type="date" name="due_date" value="{{ engagement.deadline.isoformat() if engagement.deadline else '' }}"></div>
+    <div><button type="submit" class="btn small secondary" style="margin-bottom:14px;">Assign</button></div>
+  </form>
+  {% endif %}
+  {% endif %}
+</div>
+
+{% for g in plan.groups %}
+{% set r = g.risk %}
+<div class="card">
+  <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;">
+    <div><span class="badge risk-{{ r.rating }}">{{ r.rating }} ({{ r.score }})</span> <strong>{{ r.area }}</strong>
+      {% if r.risk_type != 'ordinary' %}<span class="badge">{{ r.risk_type|replace('_', ' ')|title }}</span>{% endif %}
+      {% if r.assertion_list %}<span class="muted" style="font-size:12px;">&middot; {{ r.assertion_list|join(', ') }}</span>{% endif %}</div>
+    <div class="muted" style="font-size:12.5px;">{{ g.done }} of {{ g.live }} done{% if g.live %} ({{ g.progress }}%){% endif %}</div>
+  </div>
+  <p style="margin:6px 0;">{{ r.description }}</p>
+  {% for gap in g.gaps %}<p style="color:#b00020;font-size:12.5px;margin:2px 0;">&#9888; {{ gap }}</p>{% endfor %}
+
+  {% for p in g.procedures %}
+  <div style="border:1px solid #e3e8ee;border-radius:6px;padding:10px 12px;margin-top:8px;{% if p.status == 'N/A' %}opacity:.6;{% endif %}">
+    <form method="post" action="{{ url_for('procplan.save', engagement_id=engagement.id, pid=p.id) }}">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:4px;">
+        <span class="badge">{{ p.kind }}</span>
+        {% if p.assertion_list %}<span class="muted" style="font-size:12px;">{{ p.assertion_list|join(', ') }}</span>{% endif %}
+        <span class="muted" style="font-size:11.5px;">{{ 'Firm library ' ~ p.lib_key if p.source == 'Library' else 'Added by the team' }}</span>
+        {% if p.is_overdue %}<span class="badge risk-High">Overdue</span>{% endif %}
+        {% if p.status == 'Done' and p.reviewed_by %}<span class="badge status-Completed">Reviewed by {{ p.reviewed_by.name }}</span>{% elif p.status == 'Done' %}<span class="badge status-Pending">Awaiting review</span>{% endif %}
+      </div>
+      <textarea name="text" rows="2" style="width:100%;margin-bottom:6px;resize:vertical;">{{ p.text }}</textarea>
+      {% if p.sample_basis %}<p class="muted" style="font-size:12px;margin:0 0 6px;"><strong>Sample:</strong> {{ p.sample_basis }}</p>{% endif %}
+      <div class="form-row">
+        <div><label>Sample size</label><input type="number" name="sample_size" min="1" value="{{ p.sample_size or '' }}" style="width:90px;"></div>
+        <div><label>Assigned to</label><select name="assigned_to_id"><option value="">&mdash;</option>{% for u in pc.team %}<option value="{{ u.id }}"{% if p.assigned_to_id == u.id %} selected{% endif %}>{{ u.name }}</option>{% endfor %}</select></div>
+        <div><label>Due</label><input type="date" name="due_date" value="{{ p.due_date.isoformat() if p.due_date else '' }}"></div>
+        <div><label>Status</label><select name="status">{% for s in pc.statuses %}<option{% if p.status == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+        <div><label>Working paper ref.</label><input type="text" name="workpaper_ref" value="{{ p.workpaper_ref or '' }}" style="width:110px;"></div>
+      </div>
+      <div class="form-row">
+        <div><label>Conclusion</label><select name="conclusion">{% for c in pc.conclusions %}<option value="{{ c }}"{% if (p.conclusion or '') == c %} selected{% endif %}>{{ c or '— not concluded —' }}</option>{% endfor %}</select></div>
+        <div style="flex:1;min-width:220px;"><label>What was done and found</label><input type="text" name="conclusion_note" value="{{ p.conclusion_note or '' }}" style="width:100%;"></div>
+        <div><button type="submit" class="btn small gold" style="margin-bottom:14px;">Save</button></div>
+      </div>
+    </form>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+      {% if p.status == 'Done' and p.conclusion %}
+        {% if p.reviewed_by %}
+        <form method="post" action="{{ url_for('procplan.unreview', engagement_id=engagement.id, pid=p.id) }}" class="inline"><button type="submit" class="btn small secondary">Remove review</button></form>
+        {% elif p.prepared_by_id != current_user.id or pc.can_review_own %}
+        <form method="post" action="{{ url_for('procplan.review', engagement_id=engagement.id, pid=p.id) }}" class="inline"><button type="submit" class="btn small gold">Mark as reviewed</button></form>
+        {% else %}<span class="muted" style="font-size:12px;">Awaiting review by someone other than the preparer.</span>{% endif %}
+      {% endif %}
+      {% if p.prepared_by %}<span class="muted" style="font-size:12px;">Done by {{ p.prepared_by.name }}{% if p.prepared_at %}, {{ (p.prepared_at|cat).strftime('%d %b %Y') }}{% endif %}</span>{% endif %}
+      <form method="post" action="{{ url_for('procplan.delete', engagement_id=engagement.id, pid=p.id) }}" class="inline" onsubmit="return confirm('Remove this procedure from the plan?');"><button type="submit" class="btn small danger">Remove</button></form>
+    </div>
+  </div>
+  {% endfor %}
+
+  <details style="margin-top:8px;">
+    <summary style="cursor:pointer;font-size:12.5px;">Add a procedure to this risk</summary>
+    <form method="post" action="{{ url_for('procplan.add', engagement_id=engagement.id) }}">
+      <input type="hidden" name="risk_id" value="{{ r.id }}">
+      <label>Procedure</label><textarea name="text" rows="2" required></textarea>
+      <div class="form-row">
+        <div><label>Kind</label><select name="kind">{% for k in pc.kinds %}<option>{{ k }}</option>{% endfor %}</select></div>
+        <div><label>Sample size</label><input type="number" name="sample_size" min="1" style="width:90px;"></div>
+      </div>
+      <button type="submit" class="btn small gold">Add procedure</button>
+    </form>
+  </details>
+</div>
+{% endfor %}
