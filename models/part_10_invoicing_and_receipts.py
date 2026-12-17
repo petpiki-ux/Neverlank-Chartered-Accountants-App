@@ -999,6 +999,7 @@ class PayrollEmployee(db.Model):
     basic_salary = db.Column(db.Float, default=0.0)
     # standing medical aid deduction (the employee's own share, taken off pay each pay period): added to every payslip generated for this person
     medical_aid_employee = db.Column(db.Float, default=0.0)
+    transport_allowance = db.Column(db.Float, default=0.0)   # standing transport allowance per pay period: added to each generated payslip as its own Allowance line
     date_joined = db.Column(db.Date)
     date_left = db.Column(db.Date)
     is_active = db.Column(db.Boolean, default=True, nullable=False)

@@ -579,7 +579,7 @@ def _add_missing_columns():
         # existing rows, not just new ones) - so an existing install picks
         # up the firm-confirmed 1.25% rate automatically, exactly like a fresh
         # install's column default would.
-        "payroll_employee": [("medical_aid_employee", "FLOAT DEFAULT 0")],
+        "payroll_employee": [("medical_aid_employee", "FLOAT DEFAULT 0"), ("transport_allowance", "FLOAT DEFAULT 0")],
         "deferred_tax_computation": [("ppe_tax_base_mode", "VARCHAR(10)"), ("prior_tax_rate_percent", "FLOAT")],
         "deferred_tax_item": [("prior_accounting_amount", "FLOAT"), ("prior_tax_base_amount", "FLOAT")],
         "payroll_tax_settings": [("apwcs_pct", "FLOAT DEFAULT 1.25"), ("medical_aid_supplier_id", "INTEGER"), ("ledger_from", "DATE")],

@@ -123,6 +123,14 @@
     </div>
     <div class="form-row">
       <div>
+        <label for="transport_allowance">Transport allowance per pay period (0 = none)</label>
+        <input type="number" step="0.01" min="0" id="transport_allowance" name="transport_allowance" value="{{ '%.2f'|plainfmt(employee.transport_allowance or 0) if employee else '0.00' }}">
+        <div class="muted" style="font-size:10.5px;">Added to every payslip generated for this person as its own "Transport allowance" line in Earnings. It is taxable and counts for NSSA like any regular cash allowance. Changing it does not alter payslips already generated.</div>
+      </div>
+      <div></div>
+    </div>
+    <div class="form-row">
+      <div>
         <label for="bank_name">Bank name</label>
         <input type="text" id="bank_name" name="bank_name" value="{{ employee.bank_name if employee else '' }}">
       </div>

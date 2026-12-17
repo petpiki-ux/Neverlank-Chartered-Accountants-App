@@ -74,6 +74,28 @@
 {% endif %}
 
 {% if not locked and payslip.employee %}
+{% set tr_lines = payslip.items|selectattr('category', 'equalto', 'Allowance')|selectattr('label', 'equalto', 'Transport allowance')|list %}
+<div class="card" style="max-width:560px;">
+  <h2 style="margin-top:0;font-size:16px;">Transport allowance</h2>
+  <p class="muted" style="font-size:11.5px;">Shown on the payslip as its own "Transport allowance" line in Earnings. Saving adds (or changes) that one Allowance line (taxable, counted for NSSA) and <strong>recalculates this payslip</strong>. 0 removes it.</p>
+  {% if tr_lines|length > 1 %}
+  <p class="muted" style="font-size:11.5px;">This payslip has {{ tr_lines|length }} transport allowance lines: change or remove them in the list below.</p>
+  {% else %}
+  <form method="post" action="{{ url_for('payroll.set_payslip_transport', payslip_id=payslip.id) }}" class="form-row" style="align-items:flex-end;">
+    <div>
+      <label for="transport_amount">Transport allowance</label>
+      <input type="number" step="0.01" min="0" id="transport_amount" name="transport_amount" value="{{ '%.2f'|plainfmt(tr_lines[0].amount) if tr_lines else '%.2f'|plainfmt(payslip.employee.transport_allowance or 0) }}">
+    </div>
+    <div><button type="submit" class="btn secondary">Save and recalculate</button></div>
+  </form>
+  {% if payslip.employee.transport_allowance and (not tr_lines or tr_lines[0].amount != payslip.employee.transport_allowance) %}
+  <p class="muted" style="font-size:10.5px;margin-top:4px;">{{ payslip.employee.full_name }}'s standing amount is {{ '%.2f'|format(payslip.employee.transport_allowance) }} (set on the employee's record).</p>
+  {% endif %}
+  {% endif %}
+</div>
+{% endif %}
+
+{% if not locked and payslip.employee %}
 {% set med_lines = payslip.items|selectattr('category', 'equalto', 'Deduction')|selectattr('medical_aid', 'equalto', 'employee')|list %}
 <div class="card" style="max-width:560px;">
   <h2 style="margin-top:0;font-size:16px;">Medical aid deduction</h2>
@@ -172,7 +194,7 @@
     </div>
     <div><button type="submit" class="btn secondary">+ Add</button></div>
   </form>
-  <p class="muted" style="font-size:10.5px;margin-top:4px;">Marking a line as medical aid does not change this payslip's figures. It lets the period page post the total owed to the medical aid society to Firm Finance &gt; Suppliers as a bill. Note that the app adds an Allowance to gross and net pay, so an employer's share entered as an Allowance raises net pay unless you also enter an equal Deduction (not marked as medical aid).</p>
+  <p class="muted" style="font-size:10.5px;margin-top:4px;">Marking a line as medical aid does not change this payslip's figures. It lets the period page post the total owed to the medical aid society to Firm Finance &gt; Suppliers as a bill. An employer's share (an Allowance or Exempt Income line marked as Employer's share) counts in gross pay but is paid to the medical aid, so it is taken back out and is not part of net pay.</p>
   <p class="muted" style="font-size:10.5px;margin-top:4px;">"Taxable?" only applies to an Allowance - it's ignored for Deduction, Exempt Income and Tax Credit lines. "Counts toward NSSA?" only applies to an Allowance or Exempt Income line - it's ignored for Deduction and Tax Credit lines (which never enter NSSA Insurable Earnings regardless).</p>
   <form method="post" action="{{ url_for('payroll.recalculate_payslip', payslip_id=payslip.id) }}" style="margin-top:10px;">
     <button type="submit" class="btn gold">Recalculate from salary, items &amp; tax settings</button>

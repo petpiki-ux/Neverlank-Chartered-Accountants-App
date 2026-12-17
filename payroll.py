@@ -301,6 +301,7 @@ def new_employee():
             pay_frequency=request.form.get("pay_frequency", "Monthly"),
             basic_salary=_parse_float(request.form.get("basic_salary"), 0.0),
             medical_aid_employee=max(_parse_float(request.form.get("medical_aid_employee"), 0.0), 0.0),
+            transport_allowance=max(_parse_float(request.form.get("transport_allowance"), 0.0), 0.0),
             date_joined=_parse_date(request.form.get("date_joined")),
             notes=request.form.get("notes", "").strip(),
             created_by_id=current_user.id,
@@ -337,6 +338,7 @@ def edit_employee(employee_id):
         employee.pay_frequency = request.form.get("pay_frequency", "Monthly")
         employee.basic_salary = _parse_float(request.form.get("basic_salary"), employee.basic_salary or 0.0)
         employee.medical_aid_employee = max(_parse_float(request.form.get("medical_aid_employee"), employee.medical_aid_employee or 0.0), 0.0)
+        employee.transport_allowance = max(_parse_float(request.form.get("transport_allowance"), employee.transport_allowance or 0.0), 0.0)
         employee.date_joined = _parse_date(request.form.get("date_joined"))
         employee.date_left = _parse_date(request.form.get("date_left"))
         employee.is_active = bool(request.form.get("is_active"))
@@ -554,10 +556,13 @@ def generate_payslips(period_id):
             **result,
         )
         db.session.add(payslip)
-        if (employee.medical_aid_employee or 0.0) > 0:
-            # the employee's standing medical aid deduction goes on the payslip already marked, and the totals include it
+        if (employee.medical_aid_employee or 0.0) > 0 or (employee.transport_allowance or 0.0) > 0:
+            # the employee's standing lines go on the payslip: medical aid as a marked Deduction, transport as its own Allowance line; the totals include them
             db.session.flush()
-            payroll_medical.set_employee_deduction(payslip, employee.medical_aid_employee)
+            if (employee.medical_aid_employee or 0.0) > 0:
+                payroll_medical.set_employee_deduction(payslip, employee.medical_aid_employee)
+            if (employee.transport_allowance or 0.0) > 0:
+                set_transport_line(payslip, employee.transport_allowance)
             db.session.flush()
             db.session.refresh(payslip)
             for key, value in payroll_calc.calculate_payslip(employee.basic_salary, payslip.items, settings, bands).items():
@@ -682,6 +687,61 @@ def _recalculate(payslip):
     payslip.is_auto_calculated = True
     payslip.generated_at = datetime.utcnow()
     payslip.generated_by_id = current_user.id
+
+
+TRANSPORT_LABEL = "Transport allowance"
+
+
+def transport_lines(payslip):
+    """The Allowance lines on a payslip that are the transport allowance."""
+    return [i for i in payslip.items if i.category == "Allowance" and (i.label or "").strip().lower() == TRANSPORT_LABEL.lower()]
+
+
+def set_transport_line(payslip, amount):
+    """Make the payslip carry exactly `amount` as its transport allowance: one Allowance line, taxable and counted for NSSA like any regular
+    cash allowance. Creates, updates or removes that single line. The caller recalculates the payslip and commits. With several transport
+    lines nothing is changed: returns the string 'many'."""
+    amount = round(max(float(amount or 0.0), 0.0), 2)
+    lines = transport_lines(payslip)
+    if len(lines) > 1:
+        return "many"
+    if lines:
+        if amount <= 0.005:
+            db.session.delete(lines[0])
+            return None
+        lines[0].amount = amount
+        return lines[0]
+    if amount <= 0.005:
+        return None
+    item = PayslipItem(payslip_id=payslip.id, category="Allowance", label=TRANSPORT_LABEL, amount=amount, taxable=True, nssa_applicable=True)
+    db.session.add(item)
+    return item
+
+
+@payroll_bp.route("/payslips/<int:payslip_id>/transport", methods=["POST"])
+@login_required
+def set_payslip_transport(payslip_id):
+    """Set the transport allowance on this payslip as its own Allowance line, and recalculate the payslip straight away."""
+    _ensure_payroll_access()
+    payslip = Payslip.query.get_or_404(payslip_id)
+    _ensure_payslip_access(payslip)
+    if payslip.period.status == "Finalized":
+        flash("This payslip's period is finalized - reopen it first.", "danger")
+        return redirect(url_for("payroll.view_payslip", payslip_id=payslip.id))
+    amount = _parse_float(request.form.get("transport_amount"), 0.0)
+    if amount < 0:
+        flash("The transport allowance cannot be negative.", "danger")
+        return redirect(url_for("payroll.view_payslip", payslip_id=payslip.id))
+    res = set_transport_line(payslip, amount)
+    if res == "many":
+        flash("This payslip has more than one transport allowance line: change or remove them in the list below.", "danger")
+        return redirect(url_for("payroll.view_payslip", payslip_id=payslip.id))
+    db.session.flush()
+    db.session.refresh(payslip)
+    _recalculate(payslip)
+    db.session.commit()
+    flash(f"Transport allowance of {amount:,.2f} set and the payslip recalculated." if amount > 0 else "Transport allowance removed and the payslip recalculated.", "success")
+    return redirect(url_for("payroll.view_payslip", payslip_id=payslip.id))
 
 
 @payroll_bp.route("/payslips/<int:payslip_id>/medical-aid", methods=["POST"])
