@@ -53,9 +53,12 @@ always the same as `gross_pay`: an Allowance/Exempt Income item entered with
 shown on the payslip and counted in gross pay, but never an employee
 earning) still counts toward `gross_pay`/net pay but is excluded here.
 
-Exempt Income items (step 2) count toward gross/net pay exactly like an
+Exempt Income items (step 2) count toward gross pay exactly like an
 Allowance, but are NEVER part of taxable income, regardless of their own
-`taxable` flag. Tax Credit items (step 5) are the opposite: they never
+`taxable` flag. The one exception to "counts toward net pay" is the
+employer's own share of medical aid (an Allowance / Exempt Income line marked
+medical_aid="employer"): it is paid to the medical aid society, so it is taken
+back out of the pay as a deduction and is never part of net pay. Tax Credit items (step 5) are the opposite: they never
 touch gross pay or taxable income, only PAYE payable itself (floored at
 zero - a credit can't turn into a refund here). Neither category's exact
 CURRENT statutory amount could be reliably confirmed when this was built -
@@ -96,6 +99,13 @@ def calculate_paye(taxable_income, bands):
         portion = max(0.0, top - lower)
         tax += portion * (band.rate_pct or 0.0) / 100.0
     return round(tax, 2)
+
+
+def is_employer_medical(item):
+    """An Allowance / Exempt Income line marked as the EMPLOYER's share of medical aid ("Medical aid owed to the society?" = Employer's share).
+    That money is paid to the medical aid society, never to the employee: it is shown on the payslip as exempt income and counts in
+    gross pay (it is a cost of employing the person), but it is not part of what the employee takes home."""
+    return getattr(item, "category", None) in ("Allowance", "Exempt Income") and getattr(item, "medical_aid", None) == "employer"
 
 
 def calculate_payslip(basic_salary, items, settings, bands):
@@ -170,7 +180,11 @@ def calculate_payslip(basic_salary, items, settings, bands):
     paye_tax = round(max(0.0, paye_before_credits - tax_credits_total), 2)
     aids_levy = round(paye_tax * (settings.aids_levy_pct or 0.0) / 100.0, 2)
 
-    other_deductions_total = round(sum((i.amount or 0.0) for i in deduction_items), 2)
+    # The employer's own share of medical aid is paid to the medical aid society, not to the employee, so it comes straight back out of the
+    # pay: it sits in gross pay (and, as Exempt Income, never in taxable income) and is then deducted here, so it is not part of net pay.
+    # It travels in other_deductions_total, which is what the firm's books read as "owed to the society" (Other payroll deductions payable).
+    employer_medical_total = round(sum((i.amount or 0.0) for i in allowance_items + exempt_items if is_employer_medical(i)), 2)
+    other_deductions_total = round(sum((i.amount or 0.0) for i in deduction_items) + employer_medical_total, 2)
 
     net_pay = round(gross_pay - paye_tax - aids_levy - nssa_employee - other_deductions_total, 2)
 

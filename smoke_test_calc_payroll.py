@@ -78,5 +78,21 @@ tax = [PC.calculate_paye(x, BANDS) for x in incomes]
 check(all(b >= a - 1e-9 for a, b in zip(tax, tax[1:])), "PAYE never falls as income rises")
 check(all(PC.calculate_paye(x + 1, BANDS) - PC.calculate_paye(x, BANDS) <= 0.30 + 1e-9 for x in incomes), "an extra 1.00 of income never costs more than the top rate")
 
+
+# ---------------------------------------------------------------- the employer's medical aid is paid to the society: not part of net pay
+def med(cat, amount, who="employer", nssa=False): return NS(category=cat, amount=amount, taxable=False, nssa_applicable=nssa, medical_aid=who)
+base = PC.calculate_payslip(500, [], SET, BANDS)
+for cat in ("Exempt Income", "Allowance"):
+    m = PC.calculate_payslip(500, [med(cat, 60)], SET, BANDS)
+    check(near(m["gross_pay"], 560), f"employer medical aid ({cat}) counts in gross pay: 500 + 60")
+    check(near(m["net_pay"], base["net_pay"]), f"...but net pay is the same as without it ({cat})")
+    check(near(m["other_deductions_total"], 60), f"...it is carried as owed to the society ({cat})")
+    check(near(m["nssa_employee"], base["nssa_employee"]), f"...and is outside NSSA earnings ({cat})")
+m = PC.calculate_payslip(500, [med("Exempt Income", 60)], SET, BANDS)
+check(near(m["taxable_income"], base["taxable_income"]) and near(m["paye_tax"], base["paye_tax"]), "exempt employer medical aid is never taxed")
+m2 = PC.calculate_payslip(500, [med("Exempt Income", 60), NS(category="Deduction", amount=40, taxable=False, nssa_applicable=True, medical_aid="employee")], SET, BANDS)
+check(near(m2["other_deductions_total"], 100) and near(m2["net_pay"], base["net_pay"] - 40), "the employee's own share still comes off net pay, the employer's does not")
+m3 = PC.calculate_payslip(500, [NS(category="Allowance", amount=60, taxable=True, nssa_applicable=True)], SET, BANDS)
+check(m3["net_pay"] > base["net_pay"], "an ordinary allowance (not marked) still increases net pay")
 print("\n%d failing" % len(fails))
 sys.exit(1 if fails else 0)

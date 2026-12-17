@@ -768,12 +768,17 @@ def add_payslip_item(payslip_id):
     # one case this exists for is the EMPLOYER's own medical aid (or similar
     # benefit) contribution, which must be excluded from NSSA even though it
     # may still belong on the payslip.
+    medical_aid = request.form.get("medical_aid") if request.form.get("medical_aid") in ("employee", "employer") and category != "Tax Credit" else None
+    if medical_aid is None and category in ("Allowance", "Exempt Income") and "medical" in label.lower() and "employer" in label.lower():
+        # a line called the employer's medical aid is the employer's share: mark it, so it is kept out of net pay and posted to the society
+        medical_aid = "employer"
+        flash("This line is marked as the employer's share of medical aid: it is paid to the medical aid, so it is not part of net pay.", "info")
     item = PayslipItem(
         payslip_id=payslip.id, category=category, label=label,
         amount=_parse_float(request.form.get("amount"), 0.0),
         taxable=bool(request.form.get("taxable")) if category == "Allowance" else False,
         nssa_applicable=bool(request.form.get("nssa_applicable", "1")) if category in ("Allowance", "Exempt Income") else True,
-        medical_aid=(request.form.get("medical_aid") if request.form.get("medical_aid") in ("employee", "employer") and category != "Tax Credit" else None),
+        medical_aid=medical_aid,
     )
     db.session.add(item)
     db.session.commit()

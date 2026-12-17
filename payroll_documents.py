@@ -65,6 +65,10 @@ def _payslip_rows(payslip):
     for item in payslip.items:
         if item.category == "Deduction":
             deductions.append((item.label, item.amount or 0.0))
+    for item in payslip.items:
+        if item.category in ("Allowance", "Exempt Income") and item.medical_aid == "employer":
+            # shown in earnings above (exempt income); it is paid to the medical aid, so it comes back out here and is not part of net pay
+            deductions.append((f"{item.label} (paid to the medical aid)", item.amount or 0.0))
 
     return earnings, deductions
 
