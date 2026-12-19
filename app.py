@@ -666,7 +666,11 @@ def _add_missing_columns():
         additions[_t] = list(additions.get(_t, [])) + [("mp_signed_by_id", "INTEGER"), ("mp_signed_at", "DATETIME"), ("mp_signed_key", "VARCHAR(64)")]
     def _pg_type(col_type):
         # the column types above are written for SQLite; PostgreSQL spells two of them differently
-        return col_type.replace("DATETIME", "TIMESTAMP").replace("DEFAULT 0", "DEFAULT FALSE").replace("DEFAULT 1", "DEFAULT TRUE")
+        out = col_type.replace("DATETIME", "TIMESTAMP")
+        if "BOOLEAN" in out:
+            # only a BOOLEAN column takes DEFAULT FALSE / TRUE - a FLOAT or INTEGER column must keep its numeric default (FLOAT DEFAULT FALSE is a PostgreSQL error)
+            out = out.replace("DEFAULT 0", "DEFAULT FALSE").replace("DEFAULT 1", "DEFAULT TRUE")
+        return out
 
     from sqlalchemy import inspect as _inspect
     _insp = _inspect(db.engine)
