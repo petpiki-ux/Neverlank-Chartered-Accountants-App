@@ -236,5 +236,39 @@ for _size in ("linkedin", "instagram", "x", "story", "facebook", "youtube", "lin
 _long = dict(_base, size="linkedin", title="A fairly long headline about the VAT changes for small business owners", body="x " * 130, style="banner", cta="Get the free calendar")
 check(not _G.render(_G.clean_spec(_long))[1] or "too long" in " ".join(_G.render(_G.clean_spec(_long))[1]), "a long text is still checked for fit with the contact line in")
 
+# ---- seasonal occasions (graphic_occasions.py)
+import graphic_occasions as _O
+check(set(_O.OCCASIONS) == {"none", "christmas", "easter", "national", "tax"}, "five occasions: none, Christmas & New Year, Easter, national days, tax season")
+check(_O.suggest(dtm.date(2026, 12, 19)) == "christmas" and _O.suggest(dtm.date(2027, 1, 5)) == "christmas" and _O.suggest(dtm.date(2026, 6, 15)) == "" and _O.suggest(None) == "",
+      "Christmas is suggested for December to 6 January, nothing for an ordinary June day or no date")
+check(_O.easter_sunday(2026) == dtm.date(2026, 4, 5) and _O.easter_sunday(2027) == dtm.date(2027, 3, 28) and _O.suggest(dtm.date(2026, 4, 3)) == "easter", "Easter is worked out for the year and suggested in the two weeks before it")
+check(_O.suggest(dtm.date(2026, 4, 18)) == "national" and _O.heroes_monday(2026) == dtm.date(2026, 8, 10) and _O.suggest(dtm.date(2026, 8, 8)) == "national", "national days: Independence Day week and Heroes' / Defence Forces week")
+check(_O.suggest(dtm.date(2026, 11, 20)) == "tax", "tax season / Budget is suggested for the Budget weeks")
+check(_G.clean_spec({})["occasion"] == "none" and _G.clean_spec({"occasion": "evil"})["occasion"] == "none" and _G.clean_spec({"occasion": "easter"})["occasion"] == "easter", "an unknown occasion falls back to none; older graphics have none")
+_ob = dict(_base, size="linkedin")
+_plain = _G.render(_G.clean_spec(_ob))[0]
+check(_G.render(_G.clean_spec(dict(_ob, occasion="none")))[0] == _plain, "occasion none draws exactly the standard graphic")
+for _occ in ("christmas", "easter", "national", "tax"):
+    _pics = {_G.render(_G.clean_spec(dict(_ob, occasion=_occ, theme=_t)))[0] for _t in _G.THEMES}
+    check(_plain not in _pics and len(_pics) == 3, f"{_occ}: decorated in each of the three colour schemes, different from the standard one")
+    _bad = [(st, sz) for st in _G.STYLES for sz in _G.SIZES if _G.render(_G.clean_spec(dict(style=st, size=sz, occasion=_occ, kicker="K", title="A headline", body="One line.", points=["a"], date_label="30 NOV", cta="Go",
+            attribution="S", big_value="3 in 5", caption="c", slides=[{"title": "One", "body": "x"}])))[1]]
+    check(not _bad, f"{_occ}: every layout at every size still fits")
+check(_G.render(_G.clean_spec(dict(_ob, occasion="easter")))[0] == _G.render(_G.clean_spec(dict(_ob, occasion="easter")))[0], "the same description always gives the same picture")
+r = partner.post(f"/social/{pid_post}/graphics/new", data={"style": "tip", "theme": "navy", "size": "linkedin", "occasion": "christmas", "mode": "blank"}, follow_redirects=True)
+with app.app_context():
+    _gi = SocialImage.query.filter_by(post_id=pid_post).order_by(SocialImage.id.desc()).first()
+    check(_gi is not None and _gi.spec.get("occasion") == "christmas", "choosing an occasion on a new graphic is saved with it")
+    _gid = _gi.id
+r = partner.post(f"/social/graphics/{_gid}", data={"label": "x", "style": "tip", "theme": "navy", "occasion": "easter", "size": "linkedin", "title": "T", "body": "B"}, follow_redirects=True)
+with app.app_context():
+    check(db.session.get(SocialImage, _gid).spec.get("occasion") == "easter", "the occasion can be changed on the graphic's page")
+check(b"Occasion" in partner.get(f"/social/graphics/{_gid}").data and b"Occasion" in partner.get(f"/social/{pid_post}").data and b"Occasion" in partner.get("/social/new").data, "the Occasion choice is on the graphic, post and new post pages")
+check(partner.get(f"/social/graphics/{_gid}/1.png?size=story").status_code == 200, "a decorated graphic downloads at another platform size")
+r = partner.post(f"/social/{pid_post}/graphics/new", data={"style": "tip", "theme": "navy", "size": "linkedin", "mode": "blank"}, follow_redirects=True)
+with app.app_context():
+    _gj = SocialImage.query.filter_by(post_id=pid_post).order_by(SocialImage.id.desc()).first()
+    check(_gj.spec.get("occasion") in _O.OCCASIONS, "a graphic added without choosing gets the occasion that fits the date (or none)")
+
 print(len(fails), "failure(s)")
 sys.exit(1 if fails else 0)

@@ -429,7 +429,7 @@ def new():
         if request.form.get("with_graphic") and request.form.get("mode") != "idea":
             import social_images as _SI
             _img, notes = _SI.make_graphic(post, request.form.get("g_style"), request.form.get("g_theme"), request.form.get("g_size") or None,
-                                           request.form.get("mode") == "ai")
+                                           request.form.get("mode") == "ai", request.form.get("g_occasion") if "g_occasion" in request.form else None)
             for text, cat in notes:
                 flash("Graphic: " + text, cat)
         db.session.commit()
@@ -443,7 +443,7 @@ def new():
                    "brief": "\n".join(x for x in (f"A news story, {reported} by {item.publisher or 'a news source'}: {item.title}", item.summary or item.snippet or "",
                                                   f"Why it matters to our clients: {item.why}" if item.why else "",
                                                   "Treat this as reported news, not law: say so, and tell readers to check the source.") if x)}
-    return render_template("social/new.html", platforms=PLATFORMS, order=PLATFORM_ORDER, pillars=PILLARS, prefill=prefill, ai=ai_available(), gstyles=_G.STYLES, gthemes=_G.THEMES, gsizes=_G.SIZES)
+    return render_template("social/new.html", platforms=PLATFORMS, order=PLATFORM_ORDER, pillars=PILLARS, prefill=prefill, ai=ai_available(), gstyles=_G.STYLES, gthemes=_G.THEMES, gsizes=_G.SIZES, goccasions=_G.OCCASIONS, goccasion_hint=__import__("social_images").suggested_occasion())
 
 
 def _gdefault(post):
@@ -474,7 +474,7 @@ def detail(post_id):
                            missing=[k for k in PLATFORM_ORDER if k not in versions], platforms=PLATFORMS, pillars=PILLARS, approve=can_approve(), news=news,
                            can_delete=current_user.role in ("partner", "admin") or (post.author_id == current_user.id and post.status in ("Idea", "Draft", "Rejected")),
                            ai=ai_available(), statuses=POST_STATUSES, whatsapp_version=versions.get("whatsapp"),
-                           images=post.images, gstyles=_G.STYLES, gthemes=_G.THEMES, gsizes=_G.SIZES, gdefault=_gdefault(post), gcount=_G.slide_count,
+                           images=post.images, gstyles=_G.STYLES, gthemes=_G.THEMES, gsizes=_G.SIZES, goccasions=_G.OCCASIONS, goccasion_hint=__import__("social_images").suggested_occasion(post), gdefault=_gdefault(post), gcount=_G.slide_count,
                            sched=post.schedule, sched_local=(_SS.to_cat(post.schedule.publish_at) if post.schedule else None), sched_ready=_SS.configured(), sched_service=_SS.service_name(),
                            sched_auto=_SS.AUTO_PLATFORMS, sched_text=_SS.cat_text, sched_tries=_SS.MAX_TRIES,
                            wa_text=(final_text(post, versions["whatsapp"]) if "whatsapp" in versions else ""),

@@ -8,7 +8,7 @@ Loaded by social.py; the routes belong to the same blueprint.
 """
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from flask import Response, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -105,13 +105,34 @@ def _save_spec(img, spec):
     img.updated_at = datetime.utcnow()
 
 
-def make_graphic(post, style, theme, size, use_ai):
-    """Adds one graphic to the post (words by the AI when asked and possible). Returns (image, [(message, category)]); the caller commits."""
+def suggested_occasion(post=None):
+    """The occasion that fits the post's planned publish date (or today, Harare time, when no date is set), or "" when none does."""
+    import graphic_occasions as OCC
+    when = None
+    try:
+        if post is not None and post.schedule is not None and post.schedule.publish_at:
+            import social_schedule as _SS
+            when = _SS.to_cat(post.schedule.publish_at)
+    except Exception:
+        when = None
+    if when is None:
+        when = datetime.utcnow() + timedelta(hours=2)
+    return OCC.suggest(when)
+
+
+def make_graphic(post, style, theme, size, use_ai, occasion=None):
+    """Adds one graphic to the post (words by the AI when asked and possible). Returns (image, [(message, category)]); the caller commits.
+    `occasion` is the seasonal look; None means "pick the one that fits the post's date" (the drop-downs always send a value, so only the one-click paths get this)."""
     notes = []
+    if occasion is None:
+        occasion = suggested_occasion(post) or "none"
+        if occasion != "none":
+            notes.append((f"The \"{G.OCCASIONS[occasion]}\" look was added because it fits the date. You can change it on the graphic's page.", "info"))
+    occasion = occasion if occasion in G.OCCASIONS else "none"
     style = style if style in G.STYLES else "tip"
     theme = theme if theme in G.THEMES else "navy"
     size = size if size in G.SIZES else _default_size(post)
-    base = {"style": style, "theme": theme, "size": size, "title": "" if use_ai else (post.title if style != "carousel" else "")}
+    base = {"style": style, "theme": theme, "occasion": occasion, "size": size, "title": "" if use_ai else (post.title if style != "carousel" else "")}
     img = SocialImage(post=post, label=f"{G.STYLES[style].split(' (')[0]} ({G.SIZES[size][0].split(' (')[0]})"[:80], created_by_id=current_user.id)
     spec = G.clean_spec(base)
     if use_ai:
@@ -123,7 +144,7 @@ def make_graphic(post, style, theme, size, use_ai):
         else:
             drafted, info = design_with_ai(post, style, size)
             if drafted:
-                spec, img.ai_used = dict(drafted, theme=theme), True
+                spec, img.ai_used = dict(drafted, theme=theme, occasion=occasion), True
                 if info:
                     post.ai_flags = "\n".join(filter(None, [post.ai_flags or ""] + info))[:3000]
                 notes.append(("The AI wrote the words. Check them, then look at the picture.", "success"))
@@ -139,7 +160,8 @@ def make_graphic(post, style, theme, size, use_ai):
 def graphic_new(post_id):
     _need_manage()
     post = SocialPost.query.get_or_404(post_id)
-    img, notes = make_graphic(post, request.form.get("style"), request.form.get("theme"), request.form.get("size"), request.form.get("mode") == "ai")
+    img, notes = make_graphic(post, request.form.get("style"), request.form.get("theme"), request.form.get("size"), request.form.get("mode") == "ai",
+                             request.form.get("occasion") if "occasion" in request.form else None)
     for text, cat in notes:
         flash(text, cat)
     _reopen_if_changed(post, True)
@@ -157,7 +179,7 @@ def graphic_edit(image_id):
     if request.method == "POST":
         f = request.form
         raw = {k: f.get(k, "") for k in G.LIMITS}
-        raw.update(style=f.get("style"), theme=f.get("theme"), size=f.get("size"), points=f.get("points", ""), paab=bool(f.get("paab")), contacts=bool(f.get("contacts")))
+        raw.update(style=f.get("style"), theme=f.get("theme"), occasion=f.get("occasion"), size=f.get("size"), points=f.get("points", ""), paab=bool(f.get("paab")), contacts=bool(f.get("contacts")))
         raw["slides"] = [{"title": f.get(f"slide_title_{i}", ""), "body": f.get(f"slide_body_{i}", "")} for i in range(1, G.MAX_SLIDES + 1)]
         spec = G.clean_spec(raw)
         img.label = one_line(f.get("label"), 80) or img.label
@@ -170,7 +192,7 @@ def graphic_edit(image_id):
         return redirect(url_for("social.graphic_edit", image_id=img.id))
     spec = G.clean_spec(img.spec)
     problems = G.problems(spec)
-    return render_template("social/graphic.html", img=img, post=post, spec=spec, fields=G.STYLE_FIELDS[spec["style"]], styles=G.STYLES, themes=G.THEMES, sizes=G.SIZES,
+    return render_template("social/graphic.html", img=img, post=post, spec=spec, fields=G.STYLE_FIELDS[spec["style"]], styles=G.STYLES, themes=G.THEMES, sizes=G.SIZES, occasions=G.OCCASIONS, occasion_hint=suggested_occasion(post),
                            count=G.slide_count(spec), problems=problems, max_slides=G.MAX_SLIDES, limits=G.LIMITS, alt=G.alt_text(spec))
 
 
@@ -187,7 +209,7 @@ def graphic_redraft(image_id):
     else:
         drafted, info = design_with_ai(post, spec["style"], spec["size"], one_line(request.form.get("instruction"), 500))
         if drafted:
-            _save_spec(img, dict(drafted, theme=spec["theme"], paab=spec["paab"], contacts=spec.get("contacts", True), footer=spec["footer"]))
+            _save_spec(img, dict(drafted, theme=spec["theme"], occasion=spec["occasion"], paab=spec["paab"], contacts=spec.get("contacts", True), footer=spec["footer"]))
             img.ai_used = True
             _reopen_if_changed(post, True)
             if info:

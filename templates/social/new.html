@@ -28,6 +28,7 @@
       <div id="gopts" class="form-row" style="display:none;">
         <div><label for="g_style">Layout</label><select id="g_style" name="g_style">{% for k, v in gstyles.items() %}<option value="{{ k }}"{% if k == 'tip' %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
         <div><label for="g_theme">Colours</label><select id="g_theme" name="g_theme">{% for k, v in gthemes.items() %}<option value="{{ k }}">{{ v.label if v.label is defined else k|capitalize }}</option>{% endfor %}</select></div>
+        <div><label for="g_occasion">Occasion</label><select id="g_occasion" name="g_occasion">{% for k, v in goccasions.items() %}<option value="{{ k }}"{% if k == (goccasion_hint or 'none') %} selected{% endif %}>{{ v }}{% if k == goccasion_hint %} (suggested for today){% endif %}</option>{% endfor %}</select></div>
         <div><label for="g_size">Size</label><select id="g_size" name="g_size"><option value="">Best size for the first platform</option>{% for k, v in gsizes.items() %}<option value="{{ k }}">{{ v[0] }}</option>{% endfor %}</select></div>
       </div>
     </div>

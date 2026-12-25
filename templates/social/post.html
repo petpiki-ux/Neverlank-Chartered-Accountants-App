@@ -105,6 +105,7 @@
     <div><label for="g_style">Layout</label><select id="g_style" name="style">{% for k, v in gstyles.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
     <div><label for="g_size">Size</label><select id="g_size" name="size">{% for k, v in gsizes.items() %}<option value="{{ k }}"{% if k == gdefault %} selected{% endif %}>{{ v[0] }}</option>{% endfor %}</select></div>
     <div><label for="g_theme">Colours</label><select id="g_theme" name="theme">{% for k, t in gthemes.items() %}<option value="{{ k }}">{{ t.label }}</option>{% endfor %}</select></div>
+    <div><label for="g_occasion">Occasion</label><select id="g_occasion" name="occasion">{% for k, v in goccasions.items() %}<option value="{{ k }}"{% if k == (goccasion_hint or 'none') %} selected{% endif %}>{{ v }}{% if k == goccasion_hint %} (suggested){% endif %}</option>{% endfor %}</select></div>
     <div style="display:flex;gap:6px;"><button type="submit" name="mode" value="ai" class="btn small gold" style="margin-bottom:14px;">Add, words by AI</button><button type="submit" name="mode" value="blank" class="btn small secondary" style="margin-bottom:14px;">Add, I write the words</button></div>
   </form>
 </div>

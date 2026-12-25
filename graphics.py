@@ -4,6 +4,7 @@ Claude does not paint pictures; it writes the words. This module takes a small d
 texts) and draws it in the firm's navy and gold with its logo, at the exact size each platform wants. The same spec always gives the same picture, so only the
 spec is stored and the PNG is drawn when it is asked for.
 
+Occasions (graphic_occasions.py) add seasonal decorations - Christmas, Easter, national days, tax season - without touching the words, layout or brand colours.
 Styles: deadline (a date to remember), quote, tip, stat (one big figure), banner (event or offer), carousel (cover, one slide per point, closing slide).
 Text never overflows: each block is made as large as fits, and if even the smallest size does not fit, the picture says so (`problems`) and the post cannot be approved.
 """
@@ -14,6 +15,8 @@ import zipfile
 
 from PIL import Image, ImageDraw, ImageFont
 
+import graphic_occasions as OCC
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 FONT_DIR = os.path.join(_HERE, "brand_assets", "fonts")
 LOGO_PATH = os.path.join(_HERE, "static", "img", "neverlank-logo.png")
@@ -23,6 +26,9 @@ GOLD = (212, 175, 106)
 IVORY = (246, 241, 227)
 INK = (19, 32, 58)
 GOLD_TEXT = (122, 95, 6)          # gold dark enough to read on ivory
+
+OCCASIONS = OCC.OCCASIONS
+SUGGEST_OCCASION = OCC.suggest
 
 THEMES = {
     "navy": dict(label="Navy and gold", bg=NAVY, text=IVORY, muted=(201, 211, 227), accent=GOLD, accent_text=NAVY, fill=GOLD, deco=GOLD),
@@ -93,7 +99,8 @@ def clean_spec(raw, size_key=None):
     """A safe, complete spec from whatever was typed or drafted: unknown styles, themes and sizes fall back to the defaults, every text is cut to its limit."""
     raw = raw if isinstance(raw, dict) else {}
     spec = {"style": raw.get("style") if raw.get("style") in STYLES else "tip", "theme": raw.get("theme") if raw.get("theme") in THEMES else "navy",
-            "size": size_key if size_key in SIZES else (raw.get("size") if raw.get("size") in SIZES else "linkedin")}
+            "size": size_key if size_key in SIZES else (raw.get("size") if raw.get("size") in SIZES else "linkedin"),
+            "occasion": raw.get("occasion") if raw.get("occasion") in OCC.OCCASIONS else OCC.NONE}
     for field, limit in LIMITS.items():
         spec[field] = (_para if field in ("body", "caption", "title") else _line)(raw.get(field), limit)
     points = raw.get("points") or []
@@ -213,6 +220,7 @@ class Canvas:
         for k, a in ((1.0, 34), (0.78, 26), (0.56, 18)):
             rr = int(r * k)
             ld.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), outline=deco + (a,), width=max(2, int(3 * self.u)))
+        OCC.decorate(layer, self.spec.get("occasion"), self.W, self.H, self.u, self.m, self.safe_top, self.spec["theme"])     # a seasonal occasion adds a few quiet decorations
         self.img.paste(layer, (0, 0), layer)
         self.d = ImageDraw.Draw(self.img)
         self.d.rectangle((self.m, self.safe_top + int(self.m * 0.55), self.m + int(96 * self.u), self.safe_top + int(self.m * 0.55) + max(5, int(9 * self.u))), fill=self.theme["fill"])

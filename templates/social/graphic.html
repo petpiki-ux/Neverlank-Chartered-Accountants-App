@@ -14,6 +14,9 @@
     <div><label for="style">Layout</label><select id="style" name="style">{% for k, v in styles.items() %}<option value="{{ k }}"{% if spec.style == k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
     <div><label for="theme">Colours</label><select id="theme" name="theme">{% for k, t in themes.items() %}<option value="{{ k }}"{% if spec.theme == k %} selected{% endif %}>{{ t.label }}</option>{% endfor %}</select></div>
   </div>
+  <label for="occasion">Occasion <span class="muted" style="font-weight:normal;">(a few quiet seasonal decorations; the words and colours stay the same)</span></label>
+  <select id="occasion" name="occasion">{% for k, v in occasions.items() %}<option value="{{ k }}"{% if spec.occasion == k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+  {% if occasion_hint and occasion_hint != spec.occasion %}<p class="muted" style="font-size:12px;margin:2px 0 8px;">Suggested for this post's date: {{ occasions[occasion_hint] }}.</p>{% endif %}
   <label for="size">Size</label>
   <select id="size" name="size">{% for k, v in sizes.items() %}<option value="{{ k }}"{% if spec.size == k %} selected{% endif %}>{{ v[0] }} ({{ v[1] }} x {{ v[2] }})</option>{% endfor %}</select>
   <p class="muted" style="font-size:12px;margin:2px 0 10px;">To change the layout, pick it and press Save: the fields below then change to match.</p>
