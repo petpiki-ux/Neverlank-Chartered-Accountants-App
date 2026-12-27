@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Report a problem' if report else 'Open an incident' }} - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>{{ 'Report a problem' if report else 'Open an incident' }}</h1>
+<p class="muted" style="margin:0;">{% if report %}Say what happened in a few words. Do not delete anything or switch devices off. The partners are told straight away.{% else %}The notification clocks start from the time it was found, so enter that accurately.{% endif %}</p></div>
+{% if not report %}{% include 'cyber/_nav.html' %}{% endif %}
+<form method="post" class="card">
+  <label for="title">What happened (short title)</label><input type="text" id="title" name="title" required maxlength="200">
+  <label for="kind">Type</label><select id="kind" name="kind">{% for k in kinds_list %}<option>{{ k }}</option>{% endfor %}</select>
+  <label for="description">Details</label><textarea id="description" name="description" rows="4" placeholder="What you saw, which accounts, devices or payments, who else knows."></textarea>
+  {% if not report %}
+  <label for="discovered">When it was found (CAT)</label><input type="datetime-local" id="discovered" name="discovered" value="{{ (now|cat).strftime('%Y-%m-%dT%H:%M') }}">
+  <label for="severity">Severity</label><select id="severity" name="severity"><option>Low</option><option selected>Medium</option><option>High</option></select>
+  <label for="personal_data">Personal data involved?</label><select id="personal_data" name="personal_data"><option>Unknown</option><option>Yes</option><option>No</option></select>
+  <label for="risk_to_people">Risk to the people affected</label><select id="risk_to_people" name="risk_to_people"><option>Unknown</option><option>High</option><option>Low</option></select>
+  <label style="font-weight:normal;"><input type="checkbox" name="sa_clients" value="1"> South African customers' data may be involved</label>
+  <label style="font-weight:normal;"><input type="checkbox" name="is_drill" value="1"> This is a rehearsal, not a real incident</label>
+  {% endif %}
+  <p style="margin-top:12px;"><button class="btn gold" type="submit">{{ 'Send report' if report else 'Open incident' }}</button></p></form>
+{% endblock %}

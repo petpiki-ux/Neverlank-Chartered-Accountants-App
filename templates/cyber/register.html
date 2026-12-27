@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ spec.label }} - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>{{ spec.label }}</h1><p class="muted" style="margin:0;">{{ spec.intro }}</p></div>
+{% include 'cyber/_nav.html' %}
+<p><a class="btn gold" href="{{ url_for('cyber.register_new', kind=kind) }}">Add {{ spec.single }}</a></p>
+{% if not items %}<div class="card empty-state">Nothing here yet.</div>{% else %}
+<div class="card" style="overflow-x:auto;">
+<table>
+  <tr><th>{{ spec.title_label }}</th><th>Status</th>{% if kind == 'ai_tool' %}<th>Risk</th>{% endif %}<th>Owner</th>{% for c in spec.cols %}<th>{% for f in spec.fields if f.name == c %}{{ f.label[:38] }}{% endfor %}</th>{% endfor %}<th>Date</th><th></th></tr>
+  {% for i in items %}
+  <tr>
+    <td><a href="{{ url_for('cyber.register_edit', kind=kind, item_id=i.id) }}"><strong>{{ i.title }}</strong></a>{% for f in flags[i.id] %}<div style="font-size:12px;color:#9b2c2c;">{{ f }}</div>{% endfor %}</td>
+    <td><span class="badge">{{ i.status }}</span></td>
+    {% if kind == 'ai_tool' %}<td><span class="badge {{ 'overdue' if risks[i.id] == 'High' else '' }}">{{ risks[i.id] }}</span></td>{% endif %}
+    <td>{{ i.owner.name if i.owner else '-' }}</td>
+    {% for c in spec.cols %}<td>{{ i.data.get(c) or '-' }}</td>{% endfor %}
+    <td>{{ i.due_date.strftime('%d %b %Y') if i.due_date else '-' }}</td>
+    <td><a class="btn small secondary" href="{{ url_for('cyber.register_edit', kind=kind, item_id=i.id) }}">Open</a></td>
+  </tr>
+  {% endfor %}
+</table></div>{% endif %}
+{% endblock %}

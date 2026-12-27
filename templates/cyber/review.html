@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Cyber-readiness - {{ rv.client.name if rv.client else '' }} - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>Cyber and AI readiness: {{ rv.client.name if rv.client else '' }}</h1>
+<p class="muted" style="margin:0;">{{ answered }} of {{ total }} questions answered. Answers are management's; the score is not a test of the controls.</p></div>
+{% include 'cyber/_nav.html' %}
+{% if pct is not none %}
+<div class="card" style="border-left:4px solid #b8923a;"><div style="font-size:28px;font-weight:700;color:#0F2942;">{{ '%.0f' % pct }}% <span style="font-size:18px;">{{ rating }}</span></div><div class="muted">{{ rating_text }}</div>
+  <p style="margin:8px 0 0;"><a class="btn small gold" href="{{ url_for('cyberclient.review_report', review_id=rv.id) }}">Download the Word report</a></p></div>
+{% endif %}
+<form method="post" class="card">
+  <label>Review date</label><input type="date" name="assessed_on" value="{{ rv.assessed_on }}" style="width:170px;">
+  {% for group, qs in groups.items() %}
+  <h4 style="margin:16px 0 4px;color:#0F2942;">{{ group }}</h4>
+  {% for qid, g, text, weight, action in qs %}
+  <div style="padding:6px 0;border-top:1px solid #eee;"><div>{{ text }}</div>
+    <div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap;">
+      <select name="{{ qid }}_a" style="width:120px;"><option value="">-</option>{% for o in options %}<option{% if (answers.get(qid) or {}).get('a') == o %} selected{% endif %}>{{ o }}</option>{% endfor %}</select>
+      <input type="text" name="{{ qid }}_c" value="{{ (answers.get(qid) or {}).get('c', '') }}" placeholder="Comment" style="flex:1 1 260px;"></div></div>
+  {% endfor %}{% endfor %}
+  <label>Notes for the report</label><textarea name="notes" rows="3">{{ rv.notes or '' }}</textarea>
+  <p><button class="btn gold" type="submit">Save and score</button></p></form>
+{% if gaps %}<div class="card"><h3 class="mt-0">Priority actions</h3>{% for w, qid, group, text, ans, action in gaps[:10] %}<div style="padding:4px 0;"><strong>{{ loop.index }}.</strong> {{ action }} <span class="muted" style="font-size:12.5px;">({{ ans }}: {{ text }})</span></div>{% endfor %}</div>{% endif %}
+<form method="post" action="{{ url_for('cyberclient.review_delete', review_id=rv.id) }}" onsubmit="return confirm('Delete this review?');"><button class="btn small danger" type="submit">Delete this review</button></form>
+{% endblock %}

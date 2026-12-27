@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Cyber &amp; AI governance - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Cyber &amp; AI governance</h1>
+  <p class="muted" style="margin:0;">The firm's own readiness, from the 90-day plan in the article "AI governance and cyberattacks: a Chartered Accountant's guide to being ready". The app keeps the records and checks what it can see for itself.</p>
+</div>
+{% include 'cyber/_nav.html' %}
+
+{% if attention %}
+<div class="card" style="border-left:4px solid #9b2c2c;">
+  <h3 class="mt-0">Needs attention <span class="badge overdue">{{ attention|length }}</span></h3>
+  {% for text, url, level in attention %}<div style="padding:3px 0;"><a href="{{ url }}">{{ text }}</a></div>{% endfor %}
+</div>
+{% else %}
+<div class="card" style="border-left:4px solid #2f7d4f;"><strong>Nothing needs attention right now.</strong></div>
+{% endif %}
+
+<div class="card" id="plan">
+  <h3 class="mt-0">The 90-day plan <span class="badge">{{ done_count }} of {{ total }} done</span></h3>
+  <p class="muted" style="font-size:12.5px;margin:0 0 8px;">"Seen by the app" is what the app can verify from its own records. It never ticks a step for you: set the status when you are satisfied.</p>
+  {% for ph, title in phases.items() %}
+  <h4 style="margin:14px 0 6px;color:#0F2942;">{{ title }}</h4>
+  {% for p in plan if p.phase == ph %}
+  <form method="post" action="{{ url_for('cyber.plan_update', item_id=p.item.id) }}" style="border-top:1px solid #eee;padding:8px 0;">
+    <div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap;">
+      <div style="flex:1 1 380px;">
+        <strong>{{ p.text }}</strong>
+        {% if p.evidence %}<div style="font-size:12.5px;margin-top:3px;color:{{ '#2f7d4f' if p.auto_done else '#8a5a00' }};">Seen by the app: {{ p.evidence }}</div>{% endif %}
+      </div>
+      <select name="status" style="width:130px;">{% for s in statuses %}<option{% if p.item.status == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+      <select name="owner_id" style="width:150px;"><option value="">Owner...</option>{% for u in users %}<option value="{{ u.id }}"{% if p.item.owner_id == u.id %} selected{% endif %}>{{ u.name }}</option>{% endfor %}</select>
+      <input type="date" name="due_date" value="{{ p.item.due_date or '' }}" style="width:140px;">
+      <input type="text" name="notes" value="{{ p.item.notes or '' }}" placeholder="Evidence or note" style="flex:1 1 200px;">
+      <button class="btn small gold" type="submit">Save</button>
+    </div>
+  </form>
+  {% endfor %}
+  {% endfor %}
+</div>
+
+<div class="card">
+  <h3 class="mt-0">Seven questions for your next board meeting</h3>
+  <p class="muted" style="font-size:12.5px;margin:0 0 6px;">Answered from the firm's own records above.</p>
+  {% for q, a, st in questions %}
+  <div style="padding:6px 0;border-top:1px solid #eee;"><strong>{{ loop.index }}. {{ q }}</strong><br><span style="color:{{ '#2f7d4f' if st == 'ok' else '#8a5a00' }};">{{ a }}</span></div>
+  {% endfor %}
+</div>
+<p class="muted" style="font-size:12px;">Regulator limits used on the incident page: {{ cyber_potraz_hours }} hours to notify POTRAZ and {{ cyber_affected_hours }} hours to tell affected people where the risk to them is high, as given in the article. They are settings (CYBER_POTRAZ_HOURS, CYBER_AFFECTED_HOURS on Render), not legal advice: confirm with a lawyer.</p>
+{% endblock %}

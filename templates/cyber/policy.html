@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}AI and security policy - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>AI and security policy</h1><p class="muted" style="margin:0;">Version {{ version }}. Everyone on the team reads and acknowledges it.</p></div>
+{% if manage %}{% include 'cyber/_nav.html' %}{% endif %}
+<div class="card"><div style="white-space:pre-wrap;line-height:1.5;">{{ pol.notes }}</div></div>
+<div class="card">
+  <h3 class="mt-0">Approved AI tools</h3>
+  {% for t in tools if t.status == 'Approved' %}<div>{{ t.title }}{% if t.data.get('data_level') %} <span class="muted" style="font-size:12.5px;">&middot; may see: {{ t.data.get('data_level') }}</span>{% endif %}</div>{% else %}<span class="muted">No tool has been approved yet. Until one is, ask a Partner before using any AI tool.</span>{% endfor %}
+  {% for t in tools if t.status == 'Prohibited' %}{% if loop.first %}<h4 style="margin:10px 0 4px;">Not allowed</h4>{% endif %}<div>{{ t.title }}</div>{% endfor %}
+</div>
+<div class="card">
+  {% if mine %}<p><span class="badge status-Completed">Acknowledged</span> on {{ (mine.at|cat).strftime('%d %b %Y') }}.</p>
+  {% else %}<form method="post" action="{{ url_for('cyber.policy_ack') }}"><button class="btn gold" type="submit">I have read and accept this policy</button></form>{% endif %}
+  <p style="margin-top:10px;"><a href="{{ url_for('cyber.report') }}">Report a problem</a> (a suspicious payment request, a lost device, information sent to the wrong place).</p>
+</div>
+{% if manage %}
+<div class="card"><h3 class="mt-0">Edit the policy</h3>
+  <form method="post" action="{{ url_for('cyber.policy_save') }}"><textarea name="text" rows="16">{{ pol.notes }}</textarea>
+  <p class="muted" style="font-size:12.5px;">Saving a change makes a new version and asks everyone to acknowledge it again. Have a lawyer review the wording.</p>
+  <button class="btn gold" type="submit">Save as a new version</button></form></div>
+<div class="card"><h3 class="mt-0">Who has acknowledged version {{ version }}</h3>
+  {% for u, a in acks %}<div>{{ u.name }} - {% if a %}<span style="color:#2f7d4f;">{{ (a.at|cat).strftime('%d %b %Y') }}</span>{% else %}<span style="color:#9b2c2c;">not yet</span>{% endif %}</div>{% endfor %}</div>
+{% endif %}
+{% endblock %}

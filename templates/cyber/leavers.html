@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Leavers - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>Leavers</h1><p class="muted" style="margin:0;">Access ends on the last day, for staff, interns and contractors alike. Tick each step as it is done.</p></div>
+{% include 'cyber/_nav.html' %}
+<form method="post" action="{{ url_for('cyber.leaver_new') }}" class="card">
+  <h3 class="mt-0">Record a leaver</h3>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <select name="user_id" style="width:200px;"><option value="">Team member (or type a name)</option>{% for u in users %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}</select>
+    <input type="text" name="name" placeholder="Name (if not on the team)" style="width:200px;">
+    <select name="person_type" style="width:120px;"><option>Employee</option><option>Intern</option><option>Contractor</option></select>
+    <input type="date" name="last_day" required style="width:150px;"><button class="btn gold" type="submit">Add</button></div></form>
+<div class="card" style="overflow-x:auto;"><table><tr><th>Name</th><th>Type</th><th>Last day</th><th>Steps left</th><th></th></tr>
+{% for r in rows %}<tr><td><a href="{{ url_for('cyber.leaver', leaver_id=r.id) }}"><strong>{{ r.name }}</strong></a></td><td>{{ r.person_type }}</td><td>{{ r.last_day.strftime('%d %b %Y') }}</td>
+<td>{% if r.completed_at %}<span class="badge status-Completed">done</span>{% else %}{{ r.open_steps|length }}{% if r.overdue %} <span class="badge overdue">overdue</span>{% endif %}{% endif %}</td><td><a class="btn small secondary" href="{{ url_for('cyber.leaver', leaver_id=r.id) }}">Open</a></td></tr>
+{% else %}<tr><td colspan="5" class="muted">No leavers recorded.</td></tr>{% endfor %}</table></div>
+{% endblock %}

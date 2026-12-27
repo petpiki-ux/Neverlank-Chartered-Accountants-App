@@ -94,6 +94,7 @@
         <div class="nav-menu">
           <a href="{{ url_for('hr.index') }}">HR &amp; Admin</a>
           {% if can_wb %}<a href="{{ url_for('whistleblower.dashboard') }}">Whistle-blower</a>{% endif %}
+          {% set cy = cyber_nav() %}{% if cy.manage %}<a href="{{ url_for('cyber.dashboard') }}">Cyber &amp; AI governance{% if cy.badge %} <span class="badge overdue" title="Items needing attention now">{{ cy.badge }}</span>{% endif %}</a>{% else %}<a href="{{ url_for('cyber.policy') }}">AI &amp; security policy</a>{% endif %}
           {% if can_tr %}<a href="{{ url_for('training.dashboard') }}">Training</a>{% endif %}
           {% if can_coa %}<a href="{{ url_for('standard_coa.list_accounts') }}">Chart of Accounts</a>{% endif %}
           {% if can_users %}<a href="{{ url_for('users.list_users') }}">Team</a>{% endif %}

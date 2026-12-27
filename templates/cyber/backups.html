@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Backup restore tests - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>Backup restore tests</h1><p class="muted" style="margin:0;">A backup you have not restored is a hope, not a control. Record each restore test; the app warns when none has succeeded in {{ limit }} days.</p></div>
+{% include 'cyber/_nav.html' %}
+{% if last is none %}<div class="card" style="border-left:4px solid #9b2c2c;">No successful restore test recorded.</div>
+{% elif age > limit %}<div class="card" style="border-left:4px solid #9b2c2c;">Last successful test was {{ age }} days ago ({{ last.tested_on.strftime('%d %b %Y') }}).</div>
+{% else %}<div class="card" style="border-left:4px solid #2f7d4f;">Last successful test: {{ last.tested_on.strftime('%d %b %Y') }} ({{ age }} days ago), {{ last.minutes_taken or '?' }} minutes.</div>{% endif %}
+<form method="post" class="card"><h3 class="mt-0">Record a test</h3>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;">
+    <div><label>Date</label><input type="date" name="tested_on" value="{{ today }}" max="{{ today }}"></div>
+    <div><label>What was restored</label><select name="what"><option>Database and uploaded files</option><option>Database only</option><option>Uploaded files only</option></select></div>
+    <div><label>Backup used</label><input type="text" name="source" value="Render database backup"></div>
+    <div><label>Minutes it took</label><input type="number" name="minutes" min="0" style="width:100px;"></div>
+    <div><label>Result</label><select name="result"><option>Success</option><option>Partial</option><option>Failed</option></select></div></div>
+  <label style="font-weight:normal;"><input type="checkbox" name="offline_copy" value="1"> One copy is kept offline or out of an intruder's reach</label>
+  <label>Notes (what you checked after restoring)</label><textarea name="notes" rows="2"></textarea>
+  <p><button class="btn gold" type="submit">Save</button></p></form>
+<div class="card" style="overflow-x:auto;"><table><tr><th>Date</th><th>By</th><th>What</th><th>Minutes</th><th>Result</th><th>Offline copy</th><th>Notes</th></tr>
+{% for r in rows %}<tr><td>{{ r.tested_on.strftime('%d %b %Y') }}</td><td>{{ r.tested_by.name if r.tested_by else '-' }}</td><td>{{ r.what }}</td><td>{{ r.minutes_taken or '-' }}</td><td>{{ r.result }}</td><td>{{ r.offline_copy }}</td><td>{{ r.notes or '' }}</td></tr>
+{% else %}<tr><td colspan="7" class="muted">None yet.</td></tr>{% endfor %}</table></div>
+{% endblock %}

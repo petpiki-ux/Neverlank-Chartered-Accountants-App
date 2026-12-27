@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ row.name }} - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>{{ row.name }}</h1><p class="muted" style="margin:0;">{{ row.person_type }} &middot; last day {{ row.last_day.strftime('%d %B %Y') }}{% if row.overdue %} &middot; <strong style="color:#9b2c2c;">past the last day</strong>{% endif %}</p></div>
+{% include 'cyber/_nav.html' %}
+{% if row.user and row.user.is_active_flag and row.last_day < today %}
+<div class="card" style="border-left:4px solid #9b2c2c;">Their app account is still active.
+  {% if can_users %}<form method="post" action="{{ url_for('cyber.leaver_deactivate', leaver_id=row.id) }}" style="display:inline;"><button class="btn small danger" type="submit">Switch it off now</button></form>{% endif %}</div>{% endif %}
+<form method="post" class="card">
+  {% for key, label in steps.items() %}<div style="padding:4px 0;"><label style="font-weight:normal;"><input type="checkbox" name="step_{{ key }}" value="1"{% if key in row.steps %} checked{% endif %}> {{ label }}
+    {% if key in row.steps %}<span class="muted" style="font-size:12px;">- {{ row.steps[key].by }}, {{ row.steps[key].at[:10] }}</span>{% endif %}</label></div>{% endfor %}
+  <label>Notes</label><textarea name="notes" rows="3">{{ row.notes or '' }}</textarea>
+  <p><button class="btn gold" type="submit">Save</button> <a class="btn secondary" href="{{ url_for('cyber.leavers') }}">Back</a></p></form>
+{% endblock %}

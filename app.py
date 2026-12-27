@@ -962,6 +962,12 @@ def create_app():
     app.register_blueprint(wpedit_bp)
     from engagement_brief import brief_bp      # audit objective & scope + instruction documents on the engagement Overview tab
     app.register_blueprint(brief_bp)
+    from cyber_gov import cyber_bp                  # cyber and AI governance (firm side): registers, AI use log, incidents, access, bank-change call-back
+    from cyber_client import cyberclient_bp         # IT/cyber section on engagements and client cyber-readiness reviews
+    import cyber_ai_log
+    app.register_blueprint(cyber_bp)
+    app.register_blueprint(cyberclient_bp)
+    cyber_ai_log.install(app)                       # notes every AI call (never its content) in the AI use log
     from risk_engine import riskeng_bp       # Audit Engine: risk assessment built from the trial balance on the Risks tab
     app.register_blueprint(riskeng_bp)
     from procedure_plan import procplan_bp  # Audit Engine: planned procedures built from the accepted risks (Risks tab)

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}AI use log - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>AI use log</h1><p class="muted" style="margin:0;">Every call the app makes to the AI service: who, which feature, how much, whether it worked. The text sent and received is never stored.</p></div>
+{% include 'cyber/_nav.html' %}
+<p style="display:flex;gap:8px;align-items:center;">Show the last
+  {% for d in [7, 30, 90, 365] %}<a class="btn small {{ 'gold' if d == days else 'secondary' }}" href="{{ url_for('cyber.ai_log', days=d) }}">{{ d }} days</a>{% endfor %}
+  <a class="btn small secondary" href="{{ url_for('cyber.ai_log_csv', days=days) }}" style="margin-left:auto;">Download CSV</a></p>
+<div class="card"><strong>{{ total }}</strong> call(s) &middot; <strong>{{ errors }}</strong> failed &middot; <strong>{{ images }}</strong> with pictures attached (pictures cannot be masked) &middot; <strong>{{ unmasked }}</strong> text-only without client-identifier tokens
+  <span class="muted" style="font-size:12.5px;"> (many calls legitimately hold no client details, e.g. social posts)</span> &middot; {{ '{:,}'.format(tokens_in) }} tokens in, {{ '{:,}'.format(tokens_out) }} out</div>
+<div style="display:flex;gap:12px;flex-wrap:wrap;">
+  <div class="card" style="flex:1 1 300px;"><h3 class="mt-0">By feature</h3>{% for f, n in by_feature %}<div>{{ f }} <span class="badge">{{ n }}</span></div>{% else %}<span class="muted">None.</span>{% endfor %}</div>
+  <div class="card" style="flex:1 1 300px;"><h3 class="mt-0">By person</h3>{% for f, n in by_user %}<div>{{ f }} <span class="badge">{{ n }}</span></div>{% else %}<span class="muted">None.</span>{% endfor %}</div>
+</div>
+<div class="card" style="overflow-x:auto;"><h3 class="mt-0">Latest calls</h3>
+<table><tr><th>When</th><th>Person</th><th>Feature</th><th>Model</th><th>Size</th><th>Pictures</th><th>Masked</th><th>Result</th></tr>
+{% for r in rows %}<tr><td>{{ (r.at|cat).strftime('%d %b %H:%M') }}</td><td>{{ r.user_name or '-' }}</td><td>{{ r.feature }}</td><td>{{ r.model }}</td><td>{{ r.input_chars }} chars</td><td>{{ 'yes' if r.has_images else '' }}</td><td>{{ 'yes' if r.masked_tokens else '' }}</td><td>{% if r.ok %}ok{% else %}<span style="color:#9b2c2c;" title="{{ r.error }}">failed</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="8" class="muted">No calls in this period.</td></tr>{% endfor %}</table></div>
+{% endblock %}

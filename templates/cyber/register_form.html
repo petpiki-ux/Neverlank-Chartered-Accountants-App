@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ spec.single|capitalize }} - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>{{ 'Edit' if item else 'Add' }} {{ spec.single }}</h1></div>
+{% include 'cyber/_nav.html' %}
+{% if flags %}<div class="card" style="border-left:4px solid #9b2c2c;"><strong>Check:</strong>{% for f in flags %}<div>{{ f }}</div>{% endfor %}</div>{% endif %}
+{% if risk %}<p>Risk rating from what it can see and do: <span class="badge {{ 'overdue' if risk == 'High' else '' }}">{{ risk }}</span></p>{% endif %}
+<form method="post" class="card">
+  <label for="title">{{ spec.title_label }}</label>
+  <input type="text" id="title" name="title" value="{{ item.title if item else '' }}" required maxlength="200">
+  <label for="status">Status</label>
+  <select id="status" name="status">{% for s in spec.statuses %}<option{% if item and item.status == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+  <label for="owner_id">Accountable owner</label>
+  <select id="owner_id" name="owner_id"><option value="">None yet</option>{% for u in users %}<option value="{{ u.id }}"{% if item and item.owner_id == u.id %} selected{% endif %}>{{ u.name }}</option>{% endfor %}</select>
+  {% for f in spec.fields %}
+    <label for="f_{{ f.name }}">{{ f.label }}</label>
+    {% set v = item.data.get(f.name, '') if item else '' %}
+    {% if f.type == 'textarea' %}<textarea id="f_{{ f.name }}" name="{{ f.name }}" rows="3">{{ v }}</textarea>
+    {% elif f.type == 'select' %}<select id="f_{{ f.name }}" name="{{ f.name }}"><option value="">-</option>{% for c in f.choices %}<option{% if v == c %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+    {% elif f.type == 'date' %}<input type="date" id="f_{{ f.name }}" name="{{ f.name }}" value="{{ v }}">
+    {% else %}<input type="text" id="f_{{ f.name }}" name="{{ f.name }}" value="{{ v }}">{% endif %}
+  {% endfor %}
+  <label for="due_date">Next review / expiry date</label>
+  <input type="date" id="due_date" name="due_date" value="{{ item.due_date if item and item.due_date else '' }}">
+  <label for="notes">Notes</label>
+  <textarea id="notes" name="notes" rows="3">{{ item.notes if item and item.notes else '' }}</textarea>
+  <p style="margin-top:12px;"><button class="btn gold" type="submit">Save</button> <a class="btn secondary" href="{{ url_for('cyber.register', kind=kind) }}">Cancel</a></p>
+</form>
+{% if item %}<form method="post" action="{{ url_for('cyber.register_delete', kind=kind, item_id=item.id) }}" onsubmit="return confirm('Remove this entry?');"><button class="btn small danger" type="submit">Remove</button></form>{% endif %}
+{% endblock %}

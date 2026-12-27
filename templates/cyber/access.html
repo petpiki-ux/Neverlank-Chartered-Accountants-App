@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Access review - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>Access review</h1><p class="muted" style="margin:0;">Review who can sign in and what they can do; remove what is no longer needed. Done at least every 90 days.</p></div>
+{% include 'cyber/_nav.html' %}
+<div class="card">
+  {% if last %}<p>Last completed review: <strong>{{ (last.completed_at|cat).strftime('%d %b %Y') }}</strong> by {{ last.completed_by.name if last.completed_by else '-' }}.</p>{% else %}<p>No review has been completed yet.</p>{% endif %}
+  {% if open_review %}<p><a class="btn gold" href="{{ url_for('cyber.access_review', review_id=open_review.id) }}">Continue the review started {{ (open_review.started_at|cat).strftime('%d %b') }}</a></p>
+  {% else %}<form method="post" action="{{ url_for('cyber.access_start') }}"><button class="btn gold" type="submit">Start a new review</button></form>{% endif %}
+</div>
+<div class="card"><h3 class="mt-0">Dormant accounts <span class="badge">{{ dormant|length }}</span></h3>
+  <p class="muted" style="font-size:12.5px;">Active accounts not used for {{ dormant_days }} days.</p>
+  {% for u in dormant %}<div>{{ u.name }} <span class="muted">({{ u.role }}) last seen {{ (u.last_seen_at|cat).strftime('%d %b %Y') if u.last_seen_at else 'never' }}</span></div>{% else %}<span class="muted">None.</span>{% endfor %}</div>
+<div class="card"><h3 class="mt-0">Past reviews</h3>
+  {% for r in reviews %}<div><a href="{{ url_for('cyber.access_review', review_id=r.id) }}">{{ (r.started_at|cat).strftime('%d %b %Y') }}</a> - {{ 'completed ' ~ (r.completed_at|cat).strftime('%d %b %Y') if r.completed_at else 'in progress' }} ({{ r.lines|length }} people)</div>{% else %}<span class="muted">None.</span>{% endfor %}</div>
+{% endblock %}

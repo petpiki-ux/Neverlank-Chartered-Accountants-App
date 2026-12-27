@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Bank-detail changes - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>Bank-detail changes</h1><p class="muted" style="margin:0;">Any change to a supplier's bank details is noted here automatically, from any screen or import. The supplier cannot be paid until someone other than the person who changed it has phoned a number <em>already on file</em>, and a third person has approved. A familiar voice or an e-mail is not proof.</p></div>
+{% include 'cyber/_nav.html' %}
+{% for r in rows %}
+<div class="card" style="border-left:4px solid {{ '#2f7d4f' if r.status == 'Verified' else ('#6b6b6b' if r.status == 'Reverted' else '#9b2c2c') }};">
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;"><strong>{{ r.supplier.name if r.supplier else 'Supplier removed' }}</strong><span class="badge">{{ r.status }}</span>
+    <span class="muted" style="font-size:12.5px;">changed by {{ r.changed_by_name or '?' }} on {{ (r.changed_at|cat).strftime('%d %b %Y %H:%M') }}</span></div>
+  <table style="margin-top:6px;"><tr><th>Detail</th><th>Was</th><th>Now</th></tr>
+  {% for c in r.changes %}<tr><td>{{ c.field.replace('bank_', '').replace('_', ' ')|capitalize }}</td><td>{{ mask(c.old) if c.field == 'bank_account_number' else (c.old or '-') }}</td><td>{{ mask(c.new) if c.field == 'bank_account_number' else (c.new or '-') }}</td></tr>{% endfor %}</table>
+  {% if r.called_at %}<p style="margin:6px 0 0;">Call-back: {{ r.called_by_name }} phoned <strong>{{ r.number_called }}</strong> and spoke to {{ r.spoke_to }} ({{ (r.called_at|cat).strftime('%d %b %H:%M') }}).</p>{% endif %}
+  {% if r.approved_at %}<p style="margin:2px 0 0;">Approved by {{ r.approved_by_name }} ({{ (r.approved_at|cat).strftime('%d %b %H:%M') }}).</p>{% endif %}
+  {% if r.status in ('Unverified', 'Called') %}
+  <form method="post" action="{{ url_for('cyber.bank_call', change_id=r.id) }}" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+    <input type="text" name="number_called" placeholder="Number phoned (from our own records)" style="width:230px;" required>
+    <input type="text" name="spoke_to" placeholder="Spoke to" style="width:160px;" required>
+    <input type="text" name="notes" placeholder="Note" style="width:200px;"><button class="btn small gold" type="submit">Record call-back</button></form>
+  {% if r.status == 'Called' %}<form method="post" action="{{ url_for('cyber.bank_approve', change_id=r.id) }}" style="display:inline;"><button class="btn small gold" type="submit">Approve (third person)</button></form>{% endif %}
+  <form method="post" action="{{ url_for('cyber.bank_revert', change_id=r.id) }}" style="display:inline;" onsubmit="return confirm('Put the old bank details back?');"><button class="btn small danger" type="submit">Not genuine: restore the old details</button></form>
+  {% endif %}
+</div>
+{% else %}<div class="card empty-state">No bank-detail changes recorded yet.</div>{% endfor %}
+{% endblock %}

@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}Reported - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="card"><h2 class="mt-0">Thank you</h2><p>Your report has gone to the partners. Please do not delete anything or switch devices off, and wait for instructions.</p>
+<p><a class="btn gold" href="{{ url_for('cyber.policy') }}">Back to the policy</a></p></div>
+{% endblock %}

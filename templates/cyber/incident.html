@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}{{ inc.title }} - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>{{ inc.title }}{% if inc.is_drill %} <span class="badge">rehearsal</span>{% endif %}</h1>
+<p class="muted" style="margin:0;">{{ inc.kind }} &middot; found {{ (inc.discovered_at|cat).strftime('%d %b %Y %H:%M') }} &middot; <span class="badge">{{ inc.status }}</span></p></div>
+{% include 'cyber/_nav.html' %}
+{% if overdue %}<div class="card" style="border-left:4px solid #9b2c2c;"><strong>{{ overdue }}.</strong> Tell the regulator now and tick the step below.</div>{% endif %}
+{% if inc.description %}<div class="card"><div style="white-space:pre-wrap;">{{ inc.description }}</div></div>{% endif %}
+
+<div class="card">
+  <h3 class="mt-0">Clocks</h3>
+  {% macro clock(label, due, key) %}
+    <div style="padding:3px 0;">{{ label }}:
+    {% if inc.done_at(key) %}<span style="color:#2f7d4f;">done {{ (inc.done_at(key)|cat).strftime('%d %b %H:%M') }}</span>
+    {% elif due %}{% set left = (due - now).total_seconds() %}{% if left < 0 %}<strong style="color:#9b2c2c;">{{ ((-left) / 3600)|round(1) }} hours past the limit ({{ (due|cat).strftime('%d %b %H:%M') }})</strong>
+      {% else %}<strong>{{ (left / 3600)|round(1) }} hours left</strong> (by {{ (due|cat).strftime('%a %d %b %H:%M') }}){% endif %}
+    {% else %}<span class="muted">no limit set (risk to people is not marked High)</span>{% endif %}</div>
+  {% endmacro %}
+  {{ clock('Notify POTRAZ (' ~ potraz_hours ~ ' hours)', inc.potraz_due, 'potraz') }}
+  {{ clock('Inform affected people (' ~ affected_hours ~ ' hours, where the risk to them is high)', inc.affected_due, 'affected') }}
+  <p class="muted" style="font-size:12.5px;margin:6px 0 0;">The clocks run through weekends and public holidays. Limits are the app's settings, taken from the article; confirm with a lawyer.</p>
+</div>
+
+<div class="card" id="steps">
+  <h3 class="mt-0">The first 72 hours</h3>
+  {% for key, when, label, clk in steps %}
+  <form method="post" action="{{ url_for('cyber.incident_check', incident_id=inc.id, key=key) }}" style="padding:4px 0;border-top:1px solid #eee;display:flex;gap:10px;align-items:center;">
+    <button class="btn small {{ 'gold' if inc.done_at(key) else 'secondary' }}" type="submit" style="min-width:70px;">{{ 'Done' if inc.done_at(key) else 'Tick' }}</button>
+    <div><span class="muted" style="font-size:12px;">{{ when }}</span><br>{{ label }}{% if inc.done_at(key) %} <span class="muted" style="font-size:12px;">- {{ inc.checks[key].by }}, {{ (inc.done_at(key)|cat).strftime('%d %b %H:%M') }}</span>{% endif %}</div></form>
+  {% endfor %}
+  {% if not inc.sa_clients %}<p class="muted" style="font-size:12.5px;">The South African step applies only where South African customers' data is held (tick it under Details).</p>{% endif %}
+</div>
+
+<form method="post" action="{{ url_for('cyber.incident_update', incident_id=inc.id) }}" class="card">
+  <h3 class="mt-0">Details</h3>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;">
+    <div><label>Status</label><select name="status"><option{% if inc.status == 'Open' %} selected{% endif %}>Open</option><option{% if inc.status == 'Contained' %} selected{% endif %}>Contained</option></select></div>
+    <div><label>Severity</label><select name="severity">{% for s in ['Low','Medium','High'] %}<option{% if inc.severity == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+    <div><label>Personal data involved</label><select name="personal_data">{% for s in ['Unknown','Yes','No'] %}<option{% if inc.personal_data == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+    <div><label>Risk to the people affected</label><select name="risk_to_people">{% for s in ['Unknown','High','Low'] %}<option{% if inc.risk_to_people == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+  </div>
+  <label style="font-weight:normal;"><input type="checkbox" name="sa_clients" value="1"{% if inc.sa_clients %} checked{% endif %}> South African customers' data may be involved</label>
+  <label>Root cause (needed before restart)</label><textarea name="root_cause" rows="3">{{ inc.root_cause or '' }}</textarea>
+  <label>Lessons learned</label><textarea name="lessons" rows="3">{{ inc.lessons or '' }}</textarea>
+  <p><button class="btn gold" type="submit">Save</button></p></form>
+
+<div class="card">
+  <h3 class="mt-0">Before restarting</h3>
+  {% if inc.restart_approved_at %}<p>Restart approved by <strong>{{ inc.restart_approved_by.name if inc.restart_approved_by else '-' }}</strong> on {{ (inc.restart_approved_at|cat).strftime('%d %b %H:%M') }}.</p>
+  {% else %}<p class="muted" style="font-size:13px;">Confirm the root cause is understood and have someone independent (not the person who reported it) approve the restart.</p>
+  <form method="post" action="{{ url_for('cyber.incident_restart', incident_id=inc.id) }}"><button class="btn small gold" type="submit">Approve the restart</button></form>{% endif %}
+  {% if inc.status != 'Closed' %}<form method="post" action="{{ url_for('cyber.incident_close', incident_id=inc.id) }}" style="margin-top:8px;"><button class="btn small secondary" type="submit">Close the incident</button></form>{% endif %}
+</div>
+
+<div class="card" id="log">
+  <h3 class="mt-0">Incident log</h3>
+  <form method="post" action="{{ url_for('cyber.incident_log', incident_id=inc.id) }}" style="display:flex;gap:8px;"><input type="text" name="text" placeholder="What happened, what was decided, who was told" style="flex:1;" required><button class="btn small gold" type="submit">Add</button></form>
+  {% for l in inc.logs|reverse %}<div style="padding:4px 0;border-top:1px solid #eee;"><span class="muted" style="font-size:12px;">{{ (l.at|cat).strftime('%d %b %H:%M') }} &middot; {{ l.by_name }}</span><br>{{ l.text }}</div>{% endfor %}
+</div>
+{% endblock %}

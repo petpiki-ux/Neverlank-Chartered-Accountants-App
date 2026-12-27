@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Incidents - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>Incident register</h1><p class="muted" style="margin:0;">Every cyber incident, near miss and rehearsal, with the notification clocks and the first-72-hours checklist.</p></div>
+{% include 'cyber/_nav.html' %}
+<p><a class="btn danger" href="{{ url_for('cyber.incident_new') }}">Open an incident</a></p>
+<div class="card" style="overflow-x:auto;"><table><tr><th>Incident</th><th>Type</th><th>Found</th><th>Status</th><th>Clock</th></tr>
+{% for i in rows %}<tr><td><a href="{{ url_for('cyber.incident', incident_id=i.id) }}"><strong>{{ i.title }}</strong></a>{% if i.is_drill %} <span class="badge">rehearsal</span>{% endif %}</td><td>{{ i.kind }}</td>
+<td>{{ (i.discovered_at|cat).strftime('%d %b %Y %H:%M') }}</td><td><span class="badge">{{ i.status }}</span></td>
+<td>{% set c = clock(i) %}{% if c %}<span style="color:#9b2c2c;">{{ c }}</span>{% elif i.status == 'Closed' %}-{% else %}ok{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">No incidents recorded.</td></tr>{% endfor %}</table></div>
+{% endblock %}

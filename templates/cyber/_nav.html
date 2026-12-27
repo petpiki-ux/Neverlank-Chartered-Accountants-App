@@ -1,0 +1,20 @@
+{% set nav = cyber_nav() %}
+<p style="margin:0 0 12px;display:flex;gap:8px;flex-wrap:wrap;">
+  {% for key, label, endpoint, kw in [
+    ('home','Overview','cyber.dashboard',{}),
+    ('ai_tool','AI tools','cyber.register',{'kind':'ai_tool'}),
+    ('ailog','AI use log','cyber.ai_log',{}),
+    ('policy','Policy','cyber.policy',{}),
+    ('access','Access review','cyber.access',{}),
+    ('leavers','Leavers','cyber.leavers',{}),
+    ('incidents','Incidents','cyber.incidents',{}),
+    ('backups','Backup tests','cyber.backups',{}),
+    ('bank','Bank-detail changes','cyber.bank_changes',{}),
+    ('supplier_review','Suppliers','cyber.register',{'kind':'supplier_review'}),
+    ('transfer','Cross-border','cyber.register',{'kind':'transfer'}),
+    ('dp_item','Data protection','cyber.register',{'kind':'dp_item'}),
+    ('reviews','Client reviews','cyberclient.reviews',{}) ] %}
+  <a class="btn small {{ 'gold' if active == key else 'secondary' }}" href="{{ url_for(endpoint, **kw) }}">{{ label }}</a>
+  {% endfor %}
+  <a class="btn small danger" href="{{ url_for('cyber.incident_new') }}" style="margin-left:auto;">Open an incident</a>
+</p>

@@ -518,6 +518,10 @@ PERMISSIONS = [
     ("approve_social", "Approve Social Media Posts",
      "Approve (or send back) a post after the compliance checklist, so it can be posted. A post cannot be posted without this approval.",
      ("partner", "admin")),
+    ("manage_cyber_governance", "Manage Cyber & AI Governance",
+     "Firm > Cyber & AI governance: the AI tool register and AI use log, access reviews and leavers, the incident register, backup restore tests, supplier and data-protection registers, "
+     "and verifying supplier bank-detail changes by call-back. Sensitive, so Partners and Admin only by default.",
+     ("partner", "admin")),
 ]
 PERMISSION_KEYS = {p[0] for p in PERMISSIONS}
 

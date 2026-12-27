@@ -84,7 +84,15 @@ def can_receive_bills(supplier):
 
 
 def can_be_paid(supplier):
-    return supplier is None or supplier.status == "Active"
+    if supplier is None:
+        return True
+    if supplier.status != "Active":
+        return False
+    try:
+        from cyber_gov import unverified_bank_change
+        return unverified_bank_change(supplier) is None
+    except Exception:
+        return True
 
 
 def status_problem(supplier, action):
@@ -95,6 +103,14 @@ def status_problem(supplier, action):
         return f"{supplier.name} is blocked, so no new bills can be recorded against it." + (f" ({supplier.status_note})" if supplier.status_note else "")
     if action == "pay" and supplier.status != "Active":
         return f"{supplier.name} is {supplier.status.lower()}, so payments are refused." + (f" ({supplier.status_note})" if supplier.status_note else "")
+    if action == "pay":
+        try:
+            from cyber_gov import unverified_bank_change
+            if unverified_bank_change(supplier) is not None:
+                return (f"{supplier.name}'s bank details were changed and have not been verified by call-back, so payments are refused. "
+                        "Verify the change under Firm > Cyber & AI governance > Bank-detail changes.")
+        except Exception:
+            pass
     return None
 
 

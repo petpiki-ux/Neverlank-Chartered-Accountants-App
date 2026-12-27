@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Client cyber-readiness reviews - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>Client cyber-readiness reviews</h1><p class="muted" style="margin:0;">The article's seven board questions and 90-day plan as a scored questionnaire for a client, with a Word report. The app does the scoring and writing; nothing is sent to AI.</p></div>
+{% include 'cyber/_nav.html' %}
+<form method="post" action="{{ url_for('cyberclient.review_new') }}" class="card" style="display:flex;gap:8px;"><select name="client_id" required style="width:300px;"><option value="">Choose a client...</option>{% for c in clients %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select><button class="btn gold" type="submit">Start a review</button></form>
+<div class="card" style="overflow-x:auto;"><table><tr><th>Client</th><th>Date</th><th>Score</th><th>Rating</th><th></th></tr>
+{% for r in rows %}<tr><td><a href="{{ url_for('cyberclient.review', review_id=r.id) }}"><strong>{{ r.client.name if r.client else '-' }}</strong></a></td><td>{{ r.assessed_on.strftime('%d %b %Y') }}</td><td>{{ '%.0f' % r.score ~ '%' if r.score is not none else '-' }}</td><td>{{ r.rating or 'not scored' }}</td>
+<td><a class="btn small secondary" href="{{ url_for('cyberclient.review', review_id=r.id) }}">Open</a></td></tr>
+{% else %}<tr><td colspan="5" class="muted">No reviews yet.</td></tr>{% endfor %}</table></div>
+{% endblock %}

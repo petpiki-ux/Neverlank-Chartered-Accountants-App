@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Access review - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><h1>Access review of {{ (rv.started_at|cat).strftime('%d %b %Y') }}</h1><p class="muted" style="margin:0;">{{ 'Completed ' ~ (rv.completed_at|cat).strftime('%d %b %Y') if rv.completed_at else undecided ~ ' of ' ~ rv.lines|length ~ ' still to decide' }}</p></div>
+{% include 'cyber/_nav.html' %}
+<div class="card" style="overflow-x:auto;"><table>
+<tr><th>Person</th><th>Role</th><th>Two-factor</th><th>Last seen</th><th>Decision</th></tr>
+{% for l in rv.lines %}
+<tr id="l{{ l.id }}"><td><strong>{{ l.user_name }}</strong></td><td>{{ l.role }}</td><td>{{ 'on' if l.two_factor else 'OFF' }}</td>
+<td>{{ (l.last_seen|cat).strftime('%d %b %Y') if l.last_seen else 'never' }}</td>
+<td>{% if rv.completed_at %}{{ l.decision }}{% if l.note %} - {{ l.note }}{% endif %}
+{% else %}<form method="post" action="{{ url_for('cyber.access_line', line_id=l.id) }}" style="display:flex;gap:6px;flex-wrap:wrap;">
+  <select name="decision" style="width:110px;">{% for d in ['Keep','Reduce','Remove'] %}<option{% if l.decision == d %} selected{% endif %}>{{ d }}</option>{% endfor %}</select>
+  <input type="text" name="note" value="{{ l.note or '' }}" placeholder="Note" style="width:200px;"><button class="btn small gold" type="submit">Save</button></form>
+  {% if l.decision == 'Remove' and can_users and l.user and l.user.is_active_flag %}<form method="post" action="{{ url_for('cyber.access_deactivate', line_id=l.id) }}" onsubmit="return confirm('Switch off {{ l.user_name }}\'s account now?');"><button class="btn small danger" type="submit">Switch off the app account</button></form>{% endif %}
+{% endif %}</td></tr>{% endfor %}</table></div>
+{% if not rv.completed_at %}<form method="post" action="{{ url_for('cyber.access_complete', review_id=rv.id) }}" class="card"><label>Notes (what you changed and why)</label><textarea name="notes" rows="3"></textarea>
+<p><button class="btn gold" type="submit">Complete the review</button></p><p class="muted" style="font-size:12.5px;">Access to e-mail, banking and other systems outside the app is changed in those systems; record it in the note.</p></form>{% endif %}
+{% endblock %}

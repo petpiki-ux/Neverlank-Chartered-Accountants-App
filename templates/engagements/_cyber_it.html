@@ -1,0 +1,41 @@
+{# IT and cyber (ISA 315) and cyber-incident impact. Needs: engagement. Included from tabs/overview.html #}
+{% set cc = cyber_ctx(engagement) %}
+<div class="card" id="cyber-it">
+  <h3 class="mt-0">IT and cyber <span class="badge {{ 'overdue' if cc.assessment.level == 'Elevated' else '' }}">{{ cc.assessment.level }}</span></h3>
+  <p class="muted" style="font-size:12.5px;margin:0 0 6px;">How the client uses IT and what could go wrong (ISA 315), and what a cyber incident means for the financial statements. The app scores the answers and suggests risks; no AI is used.</p>
+  {% if cc.dec_year_end %}<div style="border-left:4px solid #b8923a;padding:6px 10px;margin-bottom:8px;background:#fffaf0;">31 December year end: ask management about any cyber incident in December or since, even if it looks small.</div>{% endif %}
+  <details{% if cc.assessment.level != 'Not assessed' %} open{% endif %}>
+    <summary><strong>IT environment questions</strong></summary>
+    <form method="post" action="{{ url_for('cyberclient.save_it', engagement_id=engagement.id) }}">
+      {% for key, text, is_key, invert in cc.questions %}
+      <div style="padding:5px 0;border-top:1px solid #eee;"><div>{{ text }}{% if is_key %} <span class="muted" style="font-size:11.5px;">key control</span>{% endif %}</div>
+        <div style="display:flex;gap:6px;margin-top:3px;flex-wrap:wrap;">
+          <select name="{{ key }}_a" style="width:120px;"><option value="">-</option>{% for a in cc.answers %}<option{% if (cc.it.get(key) or {}).get('a') == a %} selected{% endif %}>{{ a }}</option>{% endfor %}</select>
+          <input type="text" name="{{ key }}_c" value="{{ (cc.it.get(key) or {}).get('c', '') }}" placeholder="Comment or evidence seen" style="flex:1 1 260px;"></div></div>
+      {% endfor %}
+      <p style="margin-top:8px;"><button class="btn small gold" type="submit">Save answers</button></p></form>
+    {% if cc.assessment.level != 'Not assessed' %}
+    <div style="background:#f6f3ea;padding:8px 10px;border-radius:6px;">
+      <strong>Suggested approach:</strong> {{ cc.assessment.response }}
+      {% if cc.assessment.concerns %}<div class="muted" style="font-size:12.5px;margin-top:4px;">Weak or unknown: {% for t, a in cc.assessment.concerns %}{{ t }} ({{ a }}){% if not loop.last %}; {% endif %}{% endfor %}</div>{% endif %}
+      <form method="post" action="{{ url_for('cyberclient.to_risks', engagement_id=engagement.id) }}" style="margin-top:6px;"><button class="btn small secondary" type="submit">Add to the risk register as Suggested</button></form>
+    </div>{% endif %}
+  </details>
+
+  <details style="margin-top:10px;"{% if cc.assessment.incident or (cc.row and cc.row.incident_occurred) %} open{% endif %}>
+    <summary><strong>Cyber-incident impact on the financial statements</strong></summary>
+    <form method="post" action="{{ url_for('cyberclient.save_impact', engagement_id=engagement.id) }}">
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;">
+        <div><label>Incident happened on</label><input type="date" name="incident_occurred" value="{{ cc.row.incident_occurred if cc.row and cc.row.incident_occurred else '' }}"></div>
+        <div><label>Found on</label><input type="date" name="incident_discovered" value="{{ cc.row.incident_discovered if cc.row and cc.row.incident_discovered else '' }}"></div>
+        <div style="flex:1 1 240px;"><label>What happened</label><input type="text" name="incident_note" value="{{ cc.row.incident_note if cc.row and cc.row.incident_note else '' }}"></div></div>
+      <div style="background:#f6f3ea;padding:8px 10px;border-radius:6px;margin:8px 0;"><strong>Against the year end ({{ engagement.period_end.strftime('%d %b %Y') if engagement.period_end else 'not set' }}):</strong> {{ cc.ias10 }}</div>
+      {% for key, title, hint in cc.impact_items %}
+      <div style="padding:5px 0;border-top:1px solid #eee;"><strong>{{ title }}</strong><div class="muted" style="font-size:12.5px;">{{ hint }}</div>
+        <div style="display:flex;gap:6px;margin-top:3px;flex-wrap:wrap;">
+          <select name="{{ key }}_s" style="width:160px;">{% for s in cc.impact_statuses %}<option{% if (cc.impact.get(key) or {}).get('s', 'Not considered') == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+          <input type="text" name="{{ key }}_n" value="{{ (cc.impact.get(key) or {}).get('n', '') }}" placeholder="Note: what you found and the evidence" style="flex:1 1 260px;"></div></div>
+      {% endfor %}
+      <p style="margin-top:8px;"><button class="btn small gold" type="submit">Save impact checklist</button></p></form>
+  </details>
+</div>
