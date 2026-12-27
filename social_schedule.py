@@ -406,4 +406,12 @@ def cron():
     token = _env("SOCIAL_CRON_TOKEN")
     if not token or not hmac.compare_digest(token.encode(), given.encode()):
         abort(404)
-    return jsonify(ok=True, configured=configured(), **process_due(base_url()))
+    out = process_due(base_url())
+    try:                                                              # the daily refresh of the Facebook / Instagram numbers (does nothing unless Meta is connected and some are older than 20 hours)
+        from social_auto_metrics import daily_refresh
+        metrics = daily_refresh()
+    except Exception as exc:                                         # noqa: BLE001 - a failed refresh must never stop the posting timer
+        db.session.rollback()
+        current_app.logger.warning("Social: refreshing the numbers failed: %s", exc.__class__.__name__)
+        metrics = {"error": True}
+    return jsonify(ok=True, configured=configured(), metrics=metrics, **out)

@@ -10,6 +10,15 @@
 {% if failed_sends %}
 <div class="card" style="border-left:4px solid #9b2c2c;"><strong>{{ failed_sends }} automatic send{{ '' if failed_sends == 1 else 's' }} failed.</strong> <a href="{{ url_for('social.publishing') }}">See which, and why</a>.</div>
 {% endif %}
+{% set no_numbers = metrics_results_due() %}
+{% if no_numbers %}
+<div class="card" style="border-left:4px solid #b8923a;">
+  <h3 class="mt-0">Results to check <span class="badge" style="background:#b8923a;color:#fff;">{{ no_numbers|length }}</span></h3>
+  <p class="muted" style="font-size:12.5px;margin:0 0 6px;">Posted at least 3 days ago and still without numbers. Type them on the post, import the platform's report, or let your posting service send them.</p>
+  {% for v in no_numbers[:10] %}<div style="padding:3px 0;"><a href="{{ url_for('social.detail', post_id=v.post_id) }}"><strong>{{ v.post.title }}</strong></a> <span class="muted" style="font-size:12.5px;">{{ platforms[v.platform].label }} &middot; posted {{ (v.posted_at|cat).strftime('%d %b') }}</span></div>{% endfor %}
+  {% if no_numbers|length > 10 %}<div class="muted" style="font-size:12.5px;">and {{ no_numbers|length - 10 }} more. <a href="{{ url_for('social.analytics_import') }}">Import a report</a></div>{% else %}<div style="margin-top:6px;"><a class="btn small secondary" href="{{ url_for('social.analytics_import') }}">Import a platform report</a></div>{% endif %}
+</div>
+{% endif %}
 {% if by_hand %}
 <div class="card" style="border-left:4px solid #b8923a;">
   <h3 class="mt-0">Due now: post by hand <span class="badge" style="background:#b8923a;color:#fff;">{{ by_hand|length }}</span></h3>

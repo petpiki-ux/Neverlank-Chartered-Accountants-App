@@ -635,8 +635,9 @@ PLATFORM_NOTES = (
 def analytics_connect():
     _need_manage()
     key = ga_key()
+    import social_auto_metrics as _AM
     return render_template("social/analytics_connect.html", ga_property=ga_property(), ga_email=(key or {}).get("client_email", ""), ga_has_key=bool(key),
-                           ga_ready=ga_configured(), notes=PLATFORM_NOTES)
+                           ga_ready=ga_configured(), notes=PLATFORM_NOTES, auto=_AM.status(), receiver_url=(_env("PUBLIC_BASE_URL") or request.url_root).rstrip("/") + "/social/metrics")
 
 
 @social_bp.route("/analytics/connect/test", methods=["POST"])

@@ -222,7 +222,7 @@
 {% if post.status in ('Approved', 'Posted') %}
 <div class="card">
   <h3 class="mt-0">Posting and results</h3>
-  <p class="muted" style="font-size:12.5px;margin:0 0 8px;">Post it from the firm's own account (use the Copy buttons above), then paste the post's address here. Results are typed in by hand a few days later.</p>
+  <p class="muted" style="font-size:12.5px;margin:0 0 8px;">Post it from the firm's own account (use the Copy buttons above), then paste the post's address here. Facebook and Instagram numbers come in by themselves once they are connected (Analytics, Connections); for the other platforms they are typed here, imported from a report, or sent by your posting service. Each row says where its numbers came from.</p>
   {% for key, cfg, v, link in cards %}
   <div style="border-top:1px solid #e5e0d0;padding:10px 0;">
     <strong>{{ cfg.label }}</strong>
@@ -230,6 +230,8 @@
       <span class="muted" style="font-size:12.5px;">posted {{ (v.posted_at|cat).strftime('%d %b %H:%M') }}{% if v.posted_by %} by {{ v.posted_by.name }}{% endif %}{% if v.post_url %} &middot; <a href="{{ v.post_url }}" target="_blank" rel="noopener">open the post</a>{% endif %}</span>
       <form method="post" action="{{ url_for('social.reopen_version', post_id=post.id, platform=key) }}" class="inline"><button type="submit" class="btn small secondary">Not posted after all</button></form>
       {% if leads.get(key) %}<span class="badge" style="background:#b8923a;color:#fff;" title="Sign-ups on the Leads page that came through this platform's tracked link">{{ leads[key] }} lead{{ 's' if leads[key] != 1 }}</span>{% endif %}
+      <div class="muted" style="font-size:12.5px;margin-top:4px;">{% set src = metric_source(v) %}{% if src %}Numbers: {{ src }}.{% else %}No numbers yet.{% endif %}
+        {% if key in ('facebook', 'instagram') and meta_connected() %}<form method="post" action="{{ url_for('social.metrics_refresh_one', post_id=post.id, platform=key) }}" class="inline"{% if src and v.metrics_source in ('typed', 'import') %} onsubmit="return confirm('This replaces the numbers that were typed or imported with the ones from {{ cfg.label }}. Continue?');"{% endif %}><button type="submit" class="btn small secondary">Refresh from {{ cfg.label }}</button></form>{% endif %}</div>
       <form method="post" action="{{ url_for('social.results_save', post_id=post.id, platform=key) }}" class="form-row" style="align-items:flex-end;margin-top:6px;">
         {% for f, lab in [('impressions','Views'),('likes','Likes'),('comments','Comments'),('shares','Shares'),('clicks','Clicks')] %}<div style="max-width:110px;"><label>{{ lab }}</label><input type="text" inputmode="numeric" name="{{ f }}" value="{{ v[f] if v[f] is not none else '' }}"></div>{% endfor %}
         <div><button type="submit" class="btn small secondary" style="margin-bottom:14px;">Save results</button></div>

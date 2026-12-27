@@ -28,8 +28,45 @@
 </div>
 
 <div class="card">
-  <h3 class="mt-0">Live numbers straight from each platform</h3>
-  <p style="margin:0 0 8px;">Not connected, and not built yet. Each platform only gives post numbers to an app it has approved, which takes an application and sometimes a business check, and X charges for it. Until then, <a href="{{ url_for('social.analytics_import') }}">Import a platform report</a> does the same job in a minute, with no approval needed.</p>
+  <h3 class="mt-0">Automatic numbers: Facebook and Instagram (read directly)</h3>
+  <p style="margin:0 0 8px;"><strong>Status:</strong>
+    {% if auto.meta_ready %}connected for {{ auto.platforms|join(' and ')|title }} (Graph API {{ auto.version }}).
+    {% else %}not connected.
+      {% if not auto.meta_token %}<br>The setting <code>META_ACCESS_TOKEN</code> is missing.{% endif %}
+      {% if not auto.page_id and not auto.ig_id %}<br>Set <code>META_PAGE_ID</code> (the Facebook Page's number) and/or <code>META_IG_USER_ID</code> (the Instagram account's number).{% endif %}
+    {% endif %}</p>
+  {% if auto.last_run %}<p style="margin:0 0 8px;font-size:13.5px;">Last refresh {{ auto.last_run }}: {{ auto.last_text }}</p>{% endif %}
+  {% if auto.meta_ready %}
+  <form method="post" action="{{ url_for('social.metrics_test_meta') }}" class="inline"><button type="submit" class="btn small gold">Test the connection</button></form>
+  <form method="post" action="{{ url_for('social.metrics_refresh_all') }}" class="inline"><button type="submit" class="btn small secondary">Refresh the last 30 days now</button>
+    <label style="font-weight:normal;font-size:13px;"><input type="checkbox" name="overwrite" value="1" style="width:auto;"> also replace numbers typed or imported by hand</label></form>
+  <p class="muted" style="font-size:12.5px;margin:8px 0 0;">{% if auto.cron_set %}The timer you already use for automatic posting (<code>/social/cron</code>) also refreshes posts of the last 30 days once their numbers are 20 hours old.{% else %}Set <code>SOCIAL_CRON_TOKEN</code> and a timer on <code>/social/cron</code> (see Automatic posting) so the numbers refresh every day by themselves.{% endif %}
+  Numbers typed by hand or imported from a report are never replaced by an automatic update.</p>
+  {% endif %}
+  <p style="margin:12px 0 4px;font-weight:600;">One-time set-up (about 30 minutes)</p>
+  <ol style="margin:0;padding-left:20px;">
+    <li>Go to <strong>developers.facebook.com</strong> with the Facebook account that manages the Neverlank Page, and create an app (type: Business). The app only needs to stay in the firm's own use; Meta's documentation says an app used only for a business you own or manage can use Standard Access, which needs no App Review. Check the exact permissions on Meta's page before relying on this.</li>
+    <li>In the Graph API Explorer choose the app, then <strong>Get Page access token</strong>, and tick <code>pages_read_engagement</code>, <code>read_insights</code>, <code>pages_show_list</code>; for Instagram also <code>instagram_basic</code> and <code>instagram_manage_insights</code> (the Instagram account must be a professional account linked to the Page).</li>
+    <li>Turn that token into a long-lived Page token (Meta's Access Token Debugger page explains how), and open <code>/me/accounts</code> in the Explorer to read the <strong>Page ID</strong>; for Instagram open <code>/{page-id}?fields=instagram_business_account</code> for the <strong>Instagram account ID</strong>.</li>
+    <li>On Render, Environment: add <code>META_ACCESS_TOKEN</code>, <code>META_PAGE_ID</code> and/or <code>META_IG_USER_ID</code>. Save, wait for the redeploy, press <strong>Test the connection</strong>.</li>
+  </ol>
+  <p class="muted" style="font-size:12.5px;margin:8px 0 0;">The app only reads. The token is a password: never paste it into a chat or an e-mail, and never into a post. If it expires or is revoked the page says so in words and the numbers can still be typed or imported.</p>
+</div>
+
+<div class="card">
+  <h3 class="mt-0">Automatic numbers: any platform, sent by your posting service</h3>
+  <p style="margin:0 0 8px;"><strong>Status:</strong> {% if auto.receiver_token %}ready{% if not auto.receiver_own %} (it uses the same secret as automatic posting, <code>SOCIAL_WEBHOOK_SECRET</code>; set <code>SOCIAL_METRICS_TOKEN</code> to use a separate one){% endif %}.{% else %}not ready: set <code>SOCIAL_METRICS_TOKEN</code> (a long random text) on Render.{% endif %}</p>
+  <p style="margin:0 0 6px;">Address: <code>{{ receiver_url }}</code> (POST). Header: <code>X-Neverlank-Token</code> with the secret. Body (JSON), one post or a list under <code>items</code>:</p>
+  <pre style="background:#f6f3ea;padding:8px 10px;border-radius:6px;overflow-x:auto;font-size:12.5px;margin:0 0 8px;">{"items": [
+  {"post_id": 12, "platform": "linkedin", "views": 1450, "likes": 38, "comments": 4, "shares": 6, "clicks": 51},
+  {"url": "https://x.com/neverlank/status/123456789", "platform": "x", "impressions": 900, "likes": 12}
+]}</pre>
+  <p class="muted" style="font-size:12.5px;margin:0;">A post is found by <code>post_id</code> + <code>platform</code>, or by the address of the live post. The platform's own names (reactions, replies, reposts, retweets, reach) are understood. Blank or missing numbers never clear what is there. In Make (or Zapier): add your platform's "get post statistics" module, then an HTTP "Make a request" module that sends this body. Each post sends the post_id that the app put in the payload when it posted. Only posts marked as posted are updated.</p>
+</div>
+
+<div class="card">
+  <h3 class="mt-0">Other platforms' live numbers</h3>
+  <p style="margin:0 0 8px;">LinkedIn, X, TikTok and YouTube only give post numbers to an app they have approved (an application, a company check, or for X a paid plan), so the app does not call them itself. Use the receiving address above with your posting service, or <a href="{{ url_for('social.analytics_import') }}">import a platform report</a>: it does the same job in a minute, with no approval needed.</p>
   <div style="overflow-x:auto;">
   <table><thead><tr><th>Platform</th><th>What live numbers would need</th><th>Report to import instead</th></tr></thead><tbody>
   {% for key, label, need, where in notes %}<tr><td>{{ label }}</td><td>{{ need }}</td><td>{{ where }}</td></tr>{% endfor %}

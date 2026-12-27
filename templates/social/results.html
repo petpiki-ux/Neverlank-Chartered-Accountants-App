@@ -2,7 +2,7 @@
 {% block title %}Results - Social Media - {{ firm_name }}{% endblock %}
 {% block content %}
 <div class="page-header"><h1>Social media results</h1>
-  <p class="muted" style="margin:0;">Numbers are typed in on each post or imported from a platform report. "Leads" are sign-ups on the Leads page that came through that platform's tracked link. <a href="{{ url_for('social.analytics') }}">See the Analytics dashboard</a> or <a href="{{ url_for('social.analytics_import') }}">import a report</a>.</p></div>
+  <p class="muted" style="margin:0;">Numbers come in by themselves (Facebook and Instagram when connected, or from your posting service), or are typed in on each post or imported from a platform report. "Leads" are sign-ups on the Leads page that came through that platform's tracked link. <a href="{{ url_for('social.analytics') }}">See the Analytics dashboard</a> or <a href="{{ url_for('social.analytics_import') }}">import a report</a>.</p></div>
 {% set active = 'results' %}{% include 'social/_nav.html' %}
 <div class="card">
   <h3 class="mt-0">By platform</h3>
@@ -15,11 +15,11 @@
 <div class="card">
   <h3 class="mt-0">Every post <a class="btn small secondary" style="float:right;" href="{{ url_for('social.results_csv') }}">Download (CSV)</a></h3>
   {% if rows %}
-  <table><thead><tr><th>Posted</th><th>Post</th><th>Platform</th><th>Views</th><th>Likes</th><th>Comments</th><th>Shares</th><th>Clicks</th><th>Leads</th></tr></thead><tbody>
+  <table><thead><tr><th>Posted</th><th>Post</th><th>Platform</th><th>Views</th><th>Likes</th><th>Comments</th><th>Shares</th><th>Clicks</th><th>Leads</th><th>Numbers from</th></tr></thead><tbody>
   {% for r in rows %}{% set v = r.version %}<tr>
     <td style="font-size:12.5px;">{{ (v.posted_at|cat).strftime('%d %b %Y') if v.posted_at else '' }}</td>
     <td><a href="{{ url_for('social.detail', post_id=r.post.id) }}">{{ r.post.title }}</a></td><td>{{ r.label }}</td>
-    {% for f in ['impressions','likes','comments','shares','clicks'] %}<td>{{ v[f] if v[f] is not none else '-' }}</td>{% endfor %}<td><strong>{{ r.leads }}</strong></td></tr>{% endfor %}
+    {% for f in ['impressions','likes','comments','shares','clicks'] %}<td>{{ v[f] if v[f] is not none else '-' }}</td>{% endfor %}<td><strong>{{ r.leads }}</strong></td><td class="muted" style="font-size:12px;">{{ metric_source(v) or '-' }}</td></tr>{% endfor %}
   </tbody></table>{% endif %}
 </div>
 {% endblock %}

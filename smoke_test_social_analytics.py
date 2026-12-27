@@ -255,5 +255,51 @@ check("larger than 5 MB" in r.get_data(as_text=True), "a file over 5 MB is refus
 check(staff.post("/social/analytics/import", data={"step": "apply", "platform": "x", "n": "1", "vid_0": str(b_v), "clicks_0": "1"}).status_code == 403, "ordinary staff cannot import")
 check(partner.get("/social/analytics/import?platform=nonsense").status_code == 200, "a wrong platform in the address falls back safely")
 
+# ---- automatic numbers (social_auto_metrics.py): receiving address, Meta pull, daily refresh, sources and reminders
+import social_auto_metrics as AM
+for _k in ("SOCIAL_METRICS_TOKEN", "SOCIAL_WEBHOOK_SECRET", "META_ACCESS_TOKEN", "META_PAGE_ID", "META_IG_USER_ID"):
+    os.environ.pop(_k, None)
+check(anon.post("/social/metrics", json={"post_id": 1, "platform": "linkedin", "likes": 1}).status_code == 404, "the receiving address does not exist until a secret is set")
+os.environ["SOCIAL_METRICS_TOKEN"] = "test-metrics-secret"
+_H = {"X-Neverlank-Token": "test-metrics-secret"}
+check(anon.post("/social/metrics", json={"post_id": 1, "platform": "linkedin", "likes": 1}, headers={"X-Neverlank-Token": "wrong"}).status_code == 404, "a wrong secret is refused")
+with app.app_context():
+    db.session.get(SocialVersion, d_v).post_url = "https://www.facebook.com/neverlank/posts/pfbid0smoke1"; db.session.commit()
+r = anon.post("/social/metrics", json={"items": [{"post_id": d_p, "platform": "facebook", "views": "1,200", "reactions": 30, "replies": 4}, {"post_id": a_p, "platform": "linkedin", "likes": 1}]}, headers=_H)
+with app.app_context():
+    _d, _a = db.session.get(SocialVersion, d_v), db.session.get(SocialVersion, a_v)
+    check(r.status_code == 200 and (_d.impressions, _d.likes, _d.comments, _d.metrics_source) == (1200, 30, 4, "auto"), "the posting service can send numbers; the platform's own names are understood")
+    check(_a.likes == 40 and _a.metrics_source == "typed", "numbers typed by hand are not replaced by an automatic update")
+r = partner.get(f"/social/{d_p}")
+check("sent by the posting service" in r.get_data(as_text=True), "the post page shows where the numbers came from and when")
+check("Numbers from" in partner.get("/social/results").get_data(as_text=True), "the Results page has a 'Numbers from' column")
+with app.app_context():
+    db.session.get(SocialVersion, d_v).impressions = None; db.session.get(SocialVersion, d_v).likes = None; db.session.get(SocialVersion, d_v).comments = None; db.session.commit()
+r = partner.get("/social/")
+check("Results to check" in r.get_data(as_text=True) and "Meet the team" in r.get_data(as_text=True), "posts live for 3 days or more with no numbers are listed on the Social page")
+check("Automatic numbers" in partner.get("/social/analytics/connect").get_data(as_text=True) and staff.post("/social/metrics/refresh").status_code == 403, "the Connections page explains the set-up; staff cannot refresh")
+# a fake Meta
+os.environ.update(META_ACCESS_TOKEN="meta-test-token", META_PAGE_ID="1234567890")
+class _R:
+    def __init__(self, payload, status=200): self.payload, self.status_code = payload, status
+    def json(self): return self.payload
+def _fake(url, params=None, timeout=0):
+    if url.endswith("/published_posts"):
+        return _R({"data": [{"id": "1_2", "message": "Meet the team", "permalink_url": "https://www.facebook.com/neverlank/posts/pfbid0smoke1", "shares": {"count": 2}, "reactions": {"summary": {"total_count": 12}}, "comments": {"summary": {"total_count": 3}}}]})
+    if url.endswith("/insights"):
+        return _R({"data": [{"name": "post_media_view", "values": [{"value": 500}]}, {"name": "post_clicks", "values": [{"value": 9}]}]})
+    return _R({"name": "Neverlank"})
+AM.requests.get = _fake
+r = partner.post("/social/metrics/refresh", follow_redirects=True)
+with app.app_context():
+    _d = db.session.get(SocialVersion, d_v)
+    check((_d.impressions, _d.likes, _d.comments, _d.shares, _d.clicks, _d.metrics_source) == (500, 12, 3, 2, 9, "meta"), "Refresh now reads Facebook's numbers into the matching post")
+    check(db.session.get(SocialVersion, a_v).likes == 40, "...and leaves the LinkedIn post (typed) alone")
+check("meta-test-token" not in partner.get("/social/analytics/connect").get_data(as_text=True), "the token is never shown on a page")
+r = partner.post("/social/cron?token=x")
+check(r.status_code == 404, "the timer still needs its own token")
+for _k in ("SOCIAL_METRICS_TOKEN", "META_ACCESS_TOKEN", "META_PAGE_ID"):
+    os.environ.pop(_k, None)
+
 print("\n%d failure(s)" % len(fails))
 sys.exit(1 if fails else 0)

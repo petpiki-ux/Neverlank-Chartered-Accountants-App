@@ -92,7 +92,7 @@
 <div class="card">
   <h3 class="mt-0">Where the numbers come from</h3>
   <ul style="margin:0;padding-left:20px;font-size:13.5px;">
-    <li>Views, likes, comments, shares and clicks are typed in on each post or imported from a platform's own report (<a href="{{ url_for('social.analytics_import') }}">Import</a>).</li>
+    <li>Views, likes, comments, shares and clicks come in automatically (Facebook and Instagram when connected, or sent by the posting service), or are typed in on each post or imported from a platform's own report (<a href="{{ url_for('social.analytics_import') }}">Import</a>).</li>
     <li>Sign-ups are people on the Leads page whose sign-up came through that post's tracked link. A post without a link cannot bring counted sign-ups.</li>
     <li>{% if ga_on %}Website visits come from Google Analytics for the same tracked links. Only visitors who accepted cookies on the website are counted there, so the true number is higher. <a href="{{ url_for('social.analytics', period=period, refresh=1) }}">Refresh now</a>.
       {% elif ga_configured %}Website visits could not be read from Google Analytics: {{ ga_note }} <a href="{{ url_for('social.analytics_connect') }}">Connections</a>

@@ -997,3 +997,4 @@ import social_images  # noqa: E402,F401  (adds the graphics pages to this bluepr
 import social_schedule  # noqa: E402,F401  (adds scheduled automatic posting)
 import social_video  # noqa: E402,F401  (adds the short videos for TikTok and YouTube)
 import social_analytics  # noqa: E402,F401  (adds the analytics dashboard, Google Analytics visits and the platform report import)
+import social_auto_metrics  # noqa: E402,F401  (adds the automatic numbers: receiving address, Facebook/Instagram pull, daily refresh, reminders)
