@@ -454,7 +454,7 @@ def setup_document(doc, margins_in=0.9, base_size=10.5):
 # ------------------------------------------------------------------ financial statements typography
 # The financial statements pack uses a serif body (11 pt) and Georgia headings (15 pt) throughout. Change the three
 # constants to restyle every pack at once; nothing else in the app uses them.
-FS_BODY_FONT = "Times New Roman"
+FS_BODY_FONT = "Cambria"
 FS_BODY_SIZE = 11
 FS_HEADING_SIZE = 15
 _FS_SMALL_SIZES = {9.0, 9.5, 10.0, 10.5}   # body-sized text set explicitly elsewhere (table cells, notes) - brought up to the body size
