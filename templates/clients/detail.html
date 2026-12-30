@@ -437,6 +437,20 @@
     Number of shares, shareholding %, ID number, nationality and address each have their own field below. Anything
     else stated (date of appointment, another role also held, etc.) goes under "Other notes".
   </p>
+  {% set secretaries = client.key_people|selectattr('role','equalto','Company Secretary')|list %}
+  <div style="background:#f8f6f0;border:1px solid #e5dcc3;border-radius:6px;padding:10px 12px;margin:0 0 12px;">
+    <strong>Company Secretary:</strong>
+    {% if secretaries %}{% for sec in secretaries %}{{ sec.full_name }}{% if sec.status != 'Confirmed' %} <span class="muted">(suggested - confirm below)</span>{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}{% else %}<span class="muted">none recorded yet</span>{% endif %}
+    {% if can_manage_company_documents %}
+    <form method="post" action="{{ url_for('company_documents.add_key_person', client_id=client.id) }}" class="form-row" style="align-items:flex-end;margin-top:8px;flex-wrap:wrap;">
+      <input type="hidden" name="role" value="Company Secretary">
+      <div><label for="sec_name">{% if secretaries %}Add another Company Secretary{% else %}Add the Company Secretary{% endif %}</label><input type="text" id="sec_name" name="full_name" maxlength="200" placeholder="Full name (or firm name)" required></div>
+      <div><label for="sec_details">Details (optional)</label><input type="text" id="sec_details" name="details" placeholder="e.g. date of appointment, address"></div>
+      <div><button type="submit" class="btn small gold" style="margin-bottom:0;">Add Company Secretary</button></div>
+    </form>
+    {% endif %}
+  </div>
+
   {% if suggested_people %}
   <p class="muted" style="font-size:12px;">Suggested from an uploaded document below - review each one against the source document, correct anything needed, then Confirm before it's used for screening.</p>
   <table>
@@ -447,7 +461,7 @@
         <tr>
           <td><input type="text" name="full_name" value="{{ p.full_name }}" style="min-width:150px;margin-bottom:0;"></td>
           <td>
-            <select name="role" style="margin-bottom:0;">
+            <select name="role" style="margin-bottom:0;min-width:150px;">
               {% for r in person_roles %}<option value="{{ r }}" {% if p.role==r %}selected{% endif %}>{{ r }}</option>{% endfor %}
             </select>
           </td>
@@ -482,7 +496,7 @@
             {% if p.needs_detail_review %}<div class="badge risk-Medium" style="margin-top:4px;">AI-split - please check</div>{% endif %}
           </td>
           <td>
-            <select name="role" style="margin-bottom:0;">
+            <select name="role" style="margin-bottom:0;min-width:150px;">
               {% for r in person_roles %}<option value="{{ r }}" {% if p.role==r %}selected{% endif %}>{{ r }}</option>{% endfor %}
             </select>
           </td>
