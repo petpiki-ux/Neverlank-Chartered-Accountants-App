@@ -29,7 +29,7 @@ from flask_login import login_required, current_user
 import financials as fin
 from extensions import db
 from models import (Engagement, TrialBalance, TrialBalanceLine, AuditAdjustment, PPEAsset, PPEAssetClass, CashFlowPriorLine,
-                    StandardChartOfAccounts, user_can_access_engagement)
+                    StandardChartOfAccounts, IncomeTaxComputation, user_can_access_engagement)
 import asset_recon
 import asset_schedules as sched
 
@@ -243,6 +243,29 @@ def source_cash_flow(src):
     return lines, r2(cf.get("cash_open") or 0.0), True
 
 
+# ---------------------------------------------------------------------------------------------------- 5. the assessed tax loss
+
+def source_tax_loss(src):
+    """Last year's assessed tax loss carried forward, as its own Income Tax Computation shows it: the loss brought forward into last year, less what
+    was used against last year's taxable income, plus any new loss last year made. None when last year has no computation to read (no profit
+    before tax from its trial balance or typed on it)."""
+    import engagement_tax as et
+    res = et.income_tax_result_for(src)
+    if res is None:
+        return None
+    return {"carried": r2(res["tax_loss_carried_forward"]), "b_f": r2(res["tax_loss_brought_forward"]), "utilised": r2(res["loss_utilised"]),
+            "new": r2(max(-(res["taxable_income_before_losses"] or 0.0), 0.0))}
+
+
+def apply_tax_loss(target, plan):
+    comp = IncomeTaxComputation.query.filter_by(engagement_id=target.id).first()
+    if comp is None:
+        comp = IncomeTaxComputation(engagement_id=target.id, tax_loss_brought_forward=0.0)
+        db.session.add(comp)
+    comp.tax_loss_brought_forward = plan["loss"]["carried"]
+    return comp.tax_loss_brought_forward
+
+
 # ---------------------------------------------------------------------------------------------------- 4. the asset register
 
 def source_assets(src):
@@ -320,6 +343,14 @@ def build_plan(target, src):
         db.session.rollback()
         assets, sold = [], 0
         plan["errors"].append(f"Last year's asset register could not be read ({e}).")
+    try:
+        plan["loss"] = source_tax_loss(src)
+    except Exception as e:
+        db.session.rollback()
+        plan["loss"] = None
+        plan["errors"].append(f"Last year's assessed tax loss could not be worked out ({e}).")
+    existing_comp = IncomeTaxComputation.query.filter_by(engagement_id=target.id).first()
+    plan["loss_existing"] = r2(existing_comp.tax_loss_brought_forward or 0.0) if existing_comp else 0.0
     plan["assets"], plan["assets_skipped"] = plan_assets(target, assets)
     plan["assets_sold"] = sold
     plan["assets_partial"] = sum(1 for a in plan["assets"] if a["partial"])
@@ -467,7 +498,7 @@ def apply(engagement_id):
     if src is None or not any(c[0].id == src.id for c in candidate_sources(target)):
         flash("Choose last year's engagement first.", "danger")
         return back
-    do = {k: request.form.get(k) == "1" for k in ("comparatives", "opening", "cashflow", "assets")}
+    do = {k: request.form.get(k) == "1" for k in ("comparatives", "opening", "cashflow", "assets", "taxloss")}
     if request.form.get("confirm") != "1":
         flash("Tick the box to confirm the figures on this page replace what is in this year's engagement.", "danger")
         return back
@@ -496,6 +527,11 @@ def apply(engagement_id):
             done.append(f"prior-year cash flow ({n} lines)")
         else:
             flash("Last year's cash flow could not be built, so the comparative cash flow was not changed.", "warning")
+    if do["taxloss"]:
+        if plan.get("loss"):
+            done.append(f"assessed tax loss brought forward ({apply_tax_loss(target, plan):,.2f})")
+        else:
+            flash("Last year has no income tax computation to read, so the assessed loss brought forward was not changed.", "warning")
     if do["assets"]:
         n = apply_assets(target, plan)
         done.append(f"opening asset register ({n} assets)")

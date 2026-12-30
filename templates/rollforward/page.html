@@ -89,6 +89,15 @@
   </div>
 
   <div class="card">
+    <label style="display:flex;gap:8px;align-items:flex-start;"><input type="checkbox" name="taxloss" value="1" {% if plan.loss %}checked{% else %}disabled{% endif %} style="margin-top:4px;">
+      <span><strong>5. Assessed tax loss brought forward</strong> - last year's assessed loss carried forward becomes this year's opening assessed loss on the Income Tax Computation.</span></label>
+    {% if plan.loss %}
+    <p class="muted" style="font-size:12.5px;margin:6px 0 6px 24px;">Last year: loss brought forward {{ amt(plan.loss.b_f) }}, less used against last year's taxable income {{ amt(plan.loss.utilised) }}, plus new loss made last year {{ amt(plan.loss.new) }} = <strong>{{ amt(plan.loss.carried) }}</strong> carried forward.
+      This year's figure is {{ amt(plan.loss_existing) }}{% if plan.loss_existing and plan.loss_existing != plan.loss.carried %} - <strong>it will be replaced</strong>{% endif %}. It is only as complete as last year's Income Tax Computation; check it against the last assessment if the loss is large or old.</p>
+    {% else %}<p class="muted" style="font-size:12.5px;margin:6px 0 0 24px;">Last year has no income tax computation to read (no profit before tax from its trial balance, and none typed on it), so there is nothing to bring across. Type the figure on this year's Income Tax Computation.</p>{% endif %}
+  </div>
+
+  <div class="card">
     <label style="display:flex;gap:8px;align-items:flex-start;"><input type="checkbox" name="confirm" value="1" style="margin-top:4px;">
       <span>I have checked the figures above. Bring them into <strong>{{ engagement.title }}</strong>; the ticked items replace what is saved here for them.</span></label>
     <p style="margin:10px 0 0 24px;"><button type="submit" class="btn gold">Roll forward</button></p>
