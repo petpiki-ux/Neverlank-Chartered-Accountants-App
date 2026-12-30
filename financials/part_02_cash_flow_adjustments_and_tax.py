@@ -480,10 +480,10 @@ REPORTING_FRAMEWORK_COMPLIANCE_TEXT = {
 }
 DEFAULT_BASIS_OF_PREPARATION_TAIL = (
     " The financial statements are prepared on the historical cost basis, except where stated "
-    "otherwise, and are presented in [functional/presentation currency]. The financial statements "
-    "are prepared on a going concern basis - the directors have no reason to believe the entity will "
-    "not continue in operational existence for the foreseeable future."
+    "otherwise, and are presented in [functional/presentation currency]."
 )
+# The going concern statement is not part of this default any more: it is its own sub-section of Note 2, drafted from the statements
+# (going_concern_note.py) and printed straight after the basis of preparation.
 
 # Seeded the first time the Finalisation tab's closing notes are shown for
 # an engagement (see engagements.py) - plain, editable placeholder text the

@@ -342,6 +342,15 @@ def build_financial_statements_docx(engagement, statements, financial_statements
         basis_text = (financial_statements.basis_of_preparation if financial_statements else "") or fin.default_basis_of_preparation(
             engagement.reporting_framework, statements.get("asset_models"), engagement.period_start, engagement.period_end)
         doc.add_paragraph(basis_text)
+        try:
+            import going_concern_note as _gcn
+            going_concern_default = _gcn.build_default(engagement, statements)
+        except Exception:
+            going_concern_default = fin.DEFAULT_CLOSING_NOTE_TEXT["going_concern"]
+        _gc_heading = doc.add_paragraph()
+        _gc_heading.paragraph_format.keep_with_next = True
+        _gc_heading.add_run("Going concern").bold = True
+        _note_text_to_doc(doc, (getattr(financial_statements, "going_concern_note", None) if financial_statements else None) or going_concern_default)
 
         policy_notes = [n for n in statements["notes"] if n.get("policy")]
         extra_policies = statements.get("extra_policies") or []
@@ -414,16 +423,10 @@ def build_financial_statements_docx(engagement, statements, financial_statements
             related_party_default = _rpn.build_default(engagement, statements)
         except Exception:
             related_party_default = fin.DEFAULT_CLOSING_NOTE_TEXT["related_party"]
-        try:
-            import going_concern_note as _gcn
-            going_concern_default = _gcn.build_default(engagement, statements)
-        except Exception:
-            going_concern_default = fin.DEFAULT_CLOSING_NOTE_TEXT["going_concern"]
         closing_notes = [
-            (next_num, "Going concern", getattr(financial_statements, "going_concern_note", None) if financial_statements else None, going_concern_default),
-            (next_num + 1, "Related party transactions", financial_statements.related_party_note if financial_statements else None, related_party_default),
-            (next_num + 2, "Contingencies and commitments", financial_statements.commitments_note if financial_statements else None, fin.DEFAULT_CLOSING_NOTE_TEXT["commitments"]),
-            (next_num + 3, "Events after the reporting period", financial_statements.subsequent_events_note if financial_statements else None, fin.DEFAULT_CLOSING_NOTE_TEXT["subsequent_events"]),
+            (next_num, "Related party transactions", financial_statements.related_party_note if financial_statements else None, related_party_default),
+            (next_num + 1, "Contingencies and commitments", financial_statements.commitments_note if financial_statements else None, fin.DEFAULT_CLOSING_NOTE_TEXT["commitments"]),
+            (next_num + 2, "Events after the reporting period", financial_statements.subsequent_events_note if financial_statements else None, fin.DEFAULT_CLOSING_NOTE_TEXT["subsequent_events"]),
         ]
         for number, title, saved_text, default_text in closing_notes:
             _add_heading(doc, f"{number}. {title}", level=2)

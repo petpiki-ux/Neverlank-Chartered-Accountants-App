@@ -788,7 +788,7 @@ def save_closing_note(engagement_id):
     fs.partner_signed_at = None
     db.session.commit()
     flash("Note restored to the standard wording." if (reset or not text) else "Note saved.", "success")
-    return redirect(url_for("engagements.view_engagement", engagement_id=engagement_id, tab="finalisation") + "#closing-notes")
+    return redirect(url_for("engagements.view_engagement", engagement_id=engagement_id, tab="finalisation") + ("#going_concern-note" if request.form.get("which") == "going_concern" else "#closing-notes"))
 
 
 @engagements_bp.route("/financial-statements/<int:fs_id>/review", methods=["POST"])

@@ -708,6 +708,31 @@
       </form>
     </details>
     {% endif %}
+    {% macro segs(list) %}{% for t, b_, i_, u_ in list %}{% set x = t %}{% if u_ %}<u>{% endif %}{% if i_ %}<em>{% endif %}{% if b_ %}<strong>{% endif %}{{ t }}{% if b_ %}</strong>{% endif %}{% if i_ %}</em>{% endif %}{% if u_ %}</u>{% endif %}{% endfor %}{% endmacro %}
+    {% macro closing_note_block(num, title, which, saved, default) %}
+    {% set current = saved or default %}
+    {% if num %}<h4>{{ num }}. {{ title }}</h4>{% else %}<h5 id="{{ which }}-note" style="margin:14px 0 4px;">{{ title }}</h5>{% endif %}
+    {% for b in note_blocks(current) %}
+      {% if b.type == 'heading' %}<p style="margin:10px 0 2px;font-weight:600;">{{ segs(b.segments) }}</p>
+      {% elif b.type == 'bullet' %}<ul style="margin:2px 0 2px 18px;padding:0;"><li>{{ segs(b.segments) }}</li></ul>
+      {% elif b.type == 'table' %}<table style="width:100%;margin:4px 0 8px;font-size:13px;">{% for row in b.rows %}{% set tag = 'th' if loop.first else 'td' %}<tr>{% for cell in row %}<{{ tag }}{% if cell.num %} style="text-align:right;"{% endif %}>{{ segs(cell.segments) }}</{{ tag }}>{% endfor %}</tr>{% endfor %}</table>
+      {% else %}<p style="margin:4px 0;">{{ segs(b.segments) }}</p>{% endif %}
+    {% endfor %}
+    {% if '[' in current and ']' in current %}<p class="muted" style="font-size:12px;color:#b45309;">This note still has a [bracketed prompt] to complete or remove before the statements are issued.</p>{% endif %}
+    <details style="margin:0 0 10px;">
+      <summary style="cursor:pointer;font-size:13px;">Edit this note</summary>
+      <form method="post" action="{{ url_for('engagements.save_closing_note', engagement_id=engagement.id) }}" style="margin-top:6px;">
+        <input type="hidden" name="which" value="{{ which }}">
+        <textarea id="note-text-{{ which }}" name="text" rows="{{ 16 if which == 'related_party' else 5 }}" style="width:100%;">{{ current }}</textarea>
+        <div id="note-ed-{{ which }}" data-note-editor="{{ which }}" style="display:none;"></div>
+        <p style="margin:2px 0 6px;font-size:12px;"><a href="#" id="note-toggle-{{ which }}">Edit as plain text</a> <span class="muted">- add tables, move blocks around, paste cells from Excel or Word</span></p>
+        {% if not saved %}<input type="hidden" name="was_default" value="1"><input type="hidden" name="orig" value="{{ current }}">{% endif %}
+        {% if which == 'related_party' %}<p class="muted" style="font-size:12px;">Layout: <code>## Heading</code>, <code>- bullet</code>, table rows as <code>| a | b | c |</code>, <code>**bold**</code> (this is what "Edit as plain text" shows).</p>{% endif %}
+        <button type="submit" class="btn small gold">Save note</button>
+        {% if saved %}<button type="submit" name="reset" value="1" class="btn small secondary" formnovalidate onclick="return confirm('Go back to the standard wording for this note?');">Standard wording</button>{% endif %}
+      </form>
+    </details>
+    {% endmacro %}
     <h4>1. General information</h4>
     <p>{{ general_information_note }}</p>
 
@@ -725,6 +750,7 @@
         {% if basis_saved %}<button type="submit" name="reset" value="1" class="btn small secondary" formnovalidate onclick="return confirm('Go back to the standard wording for this note?');">Standard wording</button>{% endif %}
       </form>
     </details>
+    {{ closing_note_block('', 'Going concern', 'going_concern', financial_statements.going_concern_note if financial_statements else '', default_closing_notes.going_concern) }}
 
     {% set policy_notes = statements.notes|selectattr('policy')|list %}
     {% if policy_notes %}
@@ -870,35 +896,9 @@
 
     {% set next_num = (statements.notes[-1].number + 1) if statements.notes else 4 %}
     <div id="closing-notes"></div>
-    {% macro segs(list) %}{% for t, b_, i_, u_ in list %}{% set x = t %}{% if u_ %}<u>{% endif %}{% if i_ %}<em>{% endif %}{% if b_ %}<strong>{% endif %}{{ t }}{% if b_ %}</strong>{% endif %}{% if i_ %}</em>{% endif %}{% if u_ %}</u>{% endif %}{% endfor %}{% endmacro %}
-    {% macro closing_note_block(num, title, which, saved, default) %}
-    {% set current = saved or default %}
-    <h4>{{ num }}. {{ title }}</h4>
-    {% for b in note_blocks(current) %}
-      {% if b.type == 'heading' %}<p style="margin:10px 0 2px;font-weight:600;">{{ segs(b.segments) }}</p>
-      {% elif b.type == 'bullet' %}<ul style="margin:2px 0 2px 18px;padding:0;"><li>{{ segs(b.segments) }}</li></ul>
-      {% elif b.type == 'table' %}<table style="width:100%;margin:4px 0 8px;font-size:13px;">{% for row in b.rows %}{% set tag = 'th' if loop.first else 'td' %}<tr>{% for cell in row %}<{{ tag }}{% if cell.num %} style="text-align:right;"{% endif %}>{{ segs(cell.segments) }}</{{ tag }}>{% endfor %}</tr>{% endfor %}</table>
-      {% else %}<p style="margin:4px 0;">{{ segs(b.segments) }}</p>{% endif %}
-    {% endfor %}
-    {% if '[' in current and ']' in current %}<p class="muted" style="font-size:12px;color:#b45309;">This note still has a [bracketed prompt] to complete or remove before the statements are issued.</p>{% endif %}
-    <details style="margin:0 0 10px;">
-      <summary style="cursor:pointer;font-size:13px;">Edit this note</summary>
-      <form method="post" action="{{ url_for('engagements.save_closing_note', engagement_id=engagement.id) }}" style="margin-top:6px;">
-        <input type="hidden" name="which" value="{{ which }}">
-        <textarea id="note-text-{{ which }}" name="text" rows="{{ 16 if which == 'related_party' else 5 }}" style="width:100%;">{{ current }}</textarea>
-        <div id="note-ed-{{ which }}" data-note-editor="{{ which }}" style="display:none;"></div>
-        <p style="margin:2px 0 6px;font-size:12px;"><a href="#" id="note-toggle-{{ which }}">Edit as plain text</a> <span class="muted">- add tables, move blocks around, paste cells from Excel or Word</span></p>
-        {% if not saved %}<input type="hidden" name="was_default" value="1"><input type="hidden" name="orig" value="{{ current }}">{% endif %}
-        {% if which == 'related_party' %}<p class="muted" style="font-size:12px;">Layout: <code>## Heading</code>, <code>- bullet</code>, table rows as <code>| a | b | c |</code>, <code>**bold**</code> (this is what "Edit as plain text" shows).</p>{% endif %}
-        <button type="submit" class="btn small gold">Save note</button>
-        {% if saved %}<button type="submit" name="reset" value="1" class="btn small secondary" formnovalidate onclick="return confirm('Go back to the standard wording for this note?');">Standard wording</button>{% endif %}
-      </form>
-    </details>
-    {% endmacro %}
-    {{ closing_note_block(next_num, 'Going concern', 'going_concern', financial_statements.going_concern_note if financial_statements else '', default_closing_notes.going_concern) }}
-    {{ closing_note_block(next_num + 1, 'Related party transactions', 'related_party', financial_statements.related_party_note if financial_statements else '', default_closing_notes.related_party) }}
-    {{ closing_note_block(next_num + 2, 'Contingencies and commitments', 'commitments', financial_statements.commitments_note if financial_statements else '', default_closing_notes.commitments) }}
-    {{ closing_note_block(next_num + 3, 'Events after the reporting period', 'subsequent_events', financial_statements.subsequent_events_note if financial_statements else '', default_closing_notes.subsequent_events) }}
+    {{ closing_note_block(next_num, 'Related party transactions', 'related_party', financial_statements.related_party_note if financial_statements else '', default_closing_notes.related_party) }}
+    {{ closing_note_block(next_num + 1, 'Contingencies and commitments', 'commitments', financial_statements.commitments_note if financial_statements else '', default_closing_notes.commitments) }}
+    {{ closing_note_block(next_num + 2, 'Events after the reporting period', 'subsequent_events', financial_statements.subsequent_events_note if financial_statements else '', default_closing_notes.subsequent_events) }}
     <style>.note-ed input:focus{outline:2px solid #B8934A;}</style>
     <script>
     {% raw %}
