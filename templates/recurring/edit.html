@@ -17,10 +17,14 @@
         {% if started %}<input type="text" value="{{ schedule.start_date.strftime('%d %b %Y') }}" disabled>{% else %}
         <input type="date" id="start_date" name="start_date" value="{{ schedule.start_date.isoformat() }}">{% endif %}
       </div>
+      {% if started %}<div>
+        <label for="next_date">Next invoice date</label>
+        <input type="date" id="next_date" name="next_date" value="{{ next_date.isoformat() if next_date else '' }}">
+      </div>{% endif %}
       <div><label for="end_date">Stop after (date)</label><input type="date" id="end_date" name="end_date" value="{{ schedule.end_date.isoformat() if schedule.end_date else '' }}"></div>
       <div><label for="max_count">or after this many invoices</label><input type="number" min="1" id="max_count" name="max_count" value="{{ schedule.max_count or '' }}"></div>
     </div>
-    {% if started %}<p class="muted" style="font-size:12px;">The frequency and first date are fixed once invoices have been raised, so billing dates stay consistent. To change the cadence, stop this schedule (set an end date) and create a new one.</p>{% endif %}
+    {% if started %}<p class="muted" style="font-size:12px;">The frequency and first date are fixed once the schedule has started, so billing dates stay consistent. You can still move the <strong>next invoice date</strong>: the invoices after it follow from the new date, and invoices already raised are not changed. To change the cadence, stop this schedule (set an end date) and create a new one.</p>{% endif %}
     <div class="form-row">
       <div>
         <label for="currency">Currency</label>

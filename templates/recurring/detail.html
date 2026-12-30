@@ -37,6 +37,7 @@
   <div class="card" style="flex:1;min-width:200px;padding:12px;border-top:3px solid var(--gold);">
     <div class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;">Next invoice</div>
     <div style="font-size:22px;font-weight:700;">{% if nxt %}{{ nxt.strftime('%d %b %Y') }}{% else %}—{% endif %}</div>
+    {% if nxt %}<div style="font-size:12px;"><a href="{{ url_for('recurring.edit_schedule', schedule_id=schedule.id) }}#next_date">Change date</a></div>{% endif %}
     <div class="muted" style="font-size:12px;">{% if upcoming %}then {% for d in upcoming[1:] %}{{ d.strftime('%d %b %Y') }}{% if not loop.last %}, {% endif %}{% else %}&nbsp;{% endfor %}{% endif %}</div>
   </div>
   <div class="card" style="flex:1;min-width:200px;padding:12px;border-top:3px solid var(--gold);">

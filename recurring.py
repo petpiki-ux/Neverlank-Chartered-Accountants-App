@@ -205,6 +205,30 @@ def _view(schedule_id):
     return redirect(url_for("recurring.view_schedule", schedule_id=schedule_id))
 
 
+def reanchor_next_date(schedule, new_date):
+    """Make `new_date` the date of the next invoice and let the later ones
+    follow from it (same frequency). Occurrence k is always start_date +
+    k*step, so this moves start_date back by next_index periods - invoices
+    already raised keep their own stored dates and numbers. Returns an error
+    message, or None when it worked."""
+    if schedule.max_count and schedule.generated_count >= schedule.max_count:
+        return "This schedule has already raised all its invoices, so there is no next invoice to move. Raise the invoice limit first."
+    if schedule.end_date and new_date > schedule.end_date:
+        return f"The next invoice date can't be after the schedule's end date ({schedule.end_date.strftime('%d %b %Y')}). Move the end date first."
+    last = db.session.query(db.func.max(Invoice.issue_date)).filter(Invoice.recurring_invoice_id == schedule.id).scalar()
+    if last and new_date <= last:
+        return f"The next invoice date must be after the last invoice already raised ({last.strftime('%d %b %Y')})."
+    k, step = schedule.next_index or 0, schedule.step_months
+    start = add_months(new_date, -k * step)
+    old = schedule.start_date
+    schedule.start_date = start
+    if occurrence_date(schedule, k) != new_date:
+        # a 29th-31st that falls in a shorter month back at the start can't be rebuilt exactly
+        schedule.start_date = old
+        return "Pick a date on the 1st-28th for this schedule: dates after the 28th can't be carried back to earlier months without shifting."
+    return None
+
+
 def _first_index_on_or_after(schedule, day):
     idx = 0
     while occurrence_date(schedule, idx) < day:
@@ -335,6 +359,22 @@ def edit_schedule(schedule_id):
             schedule.start_date = _parse_date(request.form.get("start_date")) or schedule.start_date
         schedule.end_date = _parse_date(request.form.get("end_date"))
         schedule.max_count = _parse_int(request.form.get("max_count"))
+        new_next = _parse_date(request.form.get("next_date")) if started else None
+        if started and request.form.get("next_date") and not new_next:
+            db.session.rollback()
+            flash("That next invoice date isn't a valid date.", "danger")
+            return render_template("recurring/edit.html", schedule=schedule, started=started, next_date=next_run_date_ignoring_status(schedule),
+                                   currencies=INVOICE_CURRENCIES, frequencies=list(RECURRING_FREQUENCIES))
+        if new_next and new_next != next_run_date_ignoring_status(schedule):
+            err = reanchor_next_date(schedule, new_next)
+            if err:
+                db.session.rollback()
+                flash(err, "danger")
+                return render_template("recurring/edit.html", schedule=schedule, started=started, next_date=next_run_date_ignoring_status(schedule),
+                                       currencies=INVOICE_CURRENCIES, frequencies=list(RECURRING_FREQUENCIES))
+            moved = new_next
+        else:
+            moved = None
         currency = request.form.get("currency", schedule.currency)
         schedule.currency = currency if currency in INVOICE_CURRENCIES else schedule.currency
         schedule.vat_pct = max(0.0, _parse_float(request.form.get("vat_pct"), schedule.vat_pct))
@@ -346,9 +386,12 @@ def edit_schedule(schedule_id):
             schedule.status = "Active"
         _finish_if_done(schedule)
         db.session.commit()
-        flash("Schedule updated - changes apply to invoices raised from now on.", "success")
+        msg = "Schedule updated - changes apply to invoices raised from now on."
+        if moved:
+            msg += f" The next invoice is now dated {moved.strftime('%d %b %Y')}, and the later ones follow from it."
+        flash(msg, "success")
         return _view(schedule_id)
-    return render_template("recurring/edit.html", schedule=schedule, started=started,
+    return render_template("recurring/edit.html", schedule=schedule, started=started, next_date=next_run_date_ignoring_status(schedule),
                            currencies=INVOICE_CURRENCIES, frequencies=list(RECURRING_FREQUENCIES))
 
 
