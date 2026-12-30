@@ -726,6 +726,33 @@ def save_financial_statements_notes(engagement_id):
     return redirect(url_for("engagements.view_engagement", engagement_id=engagement_id, tab="finalisation"))
 
 
+@engagements_bp.route("/<int:engagement_id>/financial-statements/basis-of-preparation", methods=["POST"])
+@login_required
+def save_basis_of_preparation(engagement_id):
+    """Edit Note 2 (Basis of preparation) straight from the notes preview on the Finalisation tab. Changes only that note. Empty text, or the
+    Standard wording button, goes back to the wording the app works out from the reporting framework and the asset measurement models."""
+    engagement = Engagement.query.get_or_404(engagement_id)
+    _ensure_engagement_access(engagement)
+    fs = FinancialStatements.query.filter_by(engagement_id=engagement_id).first()
+    if not fs:
+        fs = FinancialStatements(engagement_id=engagement_id)
+        db.session.add(fs)
+    reset = request.form.get("reset") == "1"
+    text = "" if reset else request.form.get("text", "").strip()
+    if request.form.get("was_default") == "1" and text.split() == request.form.get("orig", "").split():
+        text = ""   # untouched suggested wording stays live (it follows the framework and the cost / revaluation choice)
+    fs.basis_of_preparation = text
+    fs.completed_by_id = current_user.id
+    fs.completed_at = datetime.utcnow()
+    fs.reviewed_by_id = None
+    fs.reviewed_at = None
+    fs.partner_signed_by_id = None
+    fs.partner_signed_at = None
+    db.session.commit()
+    flash("Basis of preparation restored to the standard wording." if (reset or not text) else "Basis of preparation saved.", "success")
+    return redirect(url_for("engagements.view_engagement", engagement_id=engagement_id, tab="finalisation") + "#basis-of-preparation")
+
+
 CLOSING_NOTE_FIELDS = {"going_concern": "going_concern_note", "related_party": "related_party_note", "commitments": "commitments_note", "subsequent_events": "subsequent_events_note"}
 
 
