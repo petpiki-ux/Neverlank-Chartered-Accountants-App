@@ -708,16 +708,19 @@
       </form>
     </details>
     {% endif %}
-    {% macro segs(list) %}{% for t, b_, i_, u_ in list %}{% set x = t %}{% if u_ %}<u>{% endif %}{% if i_ %}<em>{% endif %}{% if b_ %}<strong>{% endif %}{{ t }}{% if b_ %}</strong>{% endif %}{% if i_ %}</em>{% endif %}{% if u_ %}</u>{% endif %}{% endfor %}{% endmacro %}
-    {% macro closing_note_block(num, title, which, saved, default) %}
-    {% set current = saved or default %}
-    {% if num %}<h4>{{ num }}. {{ title }}</h4>{% else %}<h5 id="{{ which }}-note" style="margin:14px 0 4px;">{{ title }}</h5>{% endif %}
-    {% for b in note_blocks(current) %}
+    {% macro segs(list) %}{% for t, b_, i_, u_, g_ in list %}{% if g_ %}<mark style="background:#fef08a;padding:0 1px;">{% endif %}{% if u_ %}<u>{% endif %}{% if i_ %}<em>{% endif %}{% if b_ %}<strong>{% endif %}{{ t }}{% if b_ %}</strong>{% endif %}{% if i_ %}</em>{% endif %}{% if u_ %}</u>{% endif %}{% if g_ %}</mark>{% endif %}{% endfor %}{% endmacro %}
+    {% macro note_body(text) %}
+    {% for b in note_blocks(text) %}
       {% if b.type == 'heading' %}<p style="margin:10px 0 2px;font-weight:600;{% if b.align %}text-align:{{ b.align }};{% endif %}{% if b.spacing %}line-height:{{ b.spacing }};{% endif %}">{{ segs(b.segments) }}</p>
       {% elif b.type == 'bullet' %}<ul style="margin:2px 0 2px 18px;padding:0;"><li style="{% if b.align %}text-align:{{ b.align }};{% endif %}{% if b.spacing %}line-height:{{ b.spacing }};{% endif %}">{{ segs(b.segments) }}</li></ul>
       {% elif b.type == 'table' %}<table style="width:100%;margin:4px 0 8px;font-size:13px;">{% for row in b.rows %}{% set tag = 'th' if loop.first else 'td' %}<tr>{% for cell in row %}<{{ tag }} style="text-align:{{ cell.align or ('right' if loop.index0 in b.numcols else 'left') }};{% if loop.index0 in b.numcols %}white-space:nowrap;{% endif %}">{{ segs(cell.segments) }}</{{ tag }}>{% endfor %}</tr>{% endfor %}</table>
       {% else %}<p style="margin:4px 0;{% if b.align %}text-align:{{ b.align }};{% endif %}{% if b.spacing %}line-height:{{ b.spacing }};{% endif %}">{{ segs(b.segments) }}</p>{% endif %}
     {% endfor %}
+    {% endmacro %}
+    {% macro closing_note_block(num, title, which, saved, default) %}
+    {% set current = saved or default %}
+    {% if num %}<h4>{{ num }}. {{ title }}</h4>{% else %}<h5 id="{{ which }}-note" style="margin:14px 0 4px;">{{ title }}</h5>{% endif %}
+    {{ note_body(current) }}
     {% if '[' in current and ']' in current %}<p class="muted" style="font-size:12px;color:#b45309;">This note still has a [bracketed prompt] to complete or remove before the statements are issued.</p>{% endif %}
     <details style="margin:0 0 10px;">
       <summary style="cursor:pointer;font-size:13px;">Edit this note</summary>
@@ -734,12 +737,12 @@
     </details>
     {% endmacro %}
     <h4>1. General information</h4>
-    <p>{{ general_information_note }}</p>
+    {{ note_body(general_information_note) }}
 
     <h4 id="basis-of-preparation">2. Basis of preparation</h4>
     {% set basis_saved = financial_statements.basis_of_preparation if financial_statements else '' %}
     {% set basis_now = basis_saved or default_basis_of_preparation %}
-    <p style="white-space:pre-line;">{{ basis_now }}</p>
+    {{ note_body(basis_now) }}
     {% if '[' in basis_now and ']' in basis_now %}<p class="muted" style="font-size:12px;color:#b45309;">This note still has a [bracketed prompt] to complete or remove before the statements are issued.</p>{% endif %}
     <details style="margin:0 0 10px;">
       <summary style="cursor:pointer;font-size:13px;">Edit this note</summary>
@@ -909,6 +912,7 @@
   function esc(t) { return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
   function markupToHtml(t) {
     return esc(t || '')
+      .replace(/\[[^\]]*\]/g, '<span class="gap" style="background:#fef08a;">$&</span>')       // [ ] = still to be completed
       .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
       .replace(/~~(.+?)~~/g, '<i>$1</i>')
       .replace(/\+\+(.+?)\+\+/g, '<u>$1</u>');

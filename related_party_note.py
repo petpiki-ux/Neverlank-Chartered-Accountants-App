@@ -190,18 +190,33 @@ def build_default(engagement, statements):
 # ------------------------------------------------------------------ reading the markup
 
 def _segments(text):
-    """The text split into (text, bold, italic, underline) runs by the **, ~~ and ++ markers."""
-    segs, state, buf = [], {"**": False, "~~": False, "++": False}, ""
+    """The text split into (text, bold, italic, underline, gap) runs by the **, ~~ and ++ markers. `gap` is True for anything inside [square
+    brackets] - an item still to be completed - so it can be highlighted wherever the note is shown or printed."""
+    segs, state, buf, in_gap = [], {"**": False, "~~": False, "++": False}, "", False
+
+    def push():
+        nonlocal buf
+        if buf:
+            segs.append((buf, state["**"], state["~~"], state["++"], in_gap))
+            buf = ""
+
     for part in re.split(r"(\*\*|~~|\+\+)", text):
         if part in state:
-            if buf:
-                segs.append((buf, state["**"], state["~~"], state["++"]))
-                buf = ""
+            push()
             state[part] = not state[part]
-        else:
-            buf += part
-    if buf:
-        segs.append((buf, state["**"], state["~~"], state["++"]))
+            continue
+        for ch in part:
+            if ch == "[" and not in_gap:
+                push()
+                in_gap = True
+                buf = ch
+            elif ch == "]" and in_gap:
+                buf += ch
+                push()
+                in_gap = False
+            else:
+                buf += ch
+    push()
     return segs
 
 
@@ -226,7 +241,7 @@ def _peel(text):
 
 
 def parse_blocks(text):
-    """Blocks of a note's text: {"type": "heading"|"para"|"bullet"|"table", ...}. "segments" is a list of (text, bold, italic, underline) for heading, para and
+    """Blocks of a note's text: {"type": "heading"|"para"|"bullet"|"table", ...}. "segments" is a list of (text, bold, italic, underline, gap) for heading, para and
     bullet; a table has "rows" (list of rows, each a list of {"segments", "num"}) with the first row the header, and "numcols" (the figures columns). Every block but a table also has "align" (left / center / right / justify or None) and "spacing" (line spacing or None); a table cell has "align"."""
     blocks, table = [], None
     for raw in (text or "").splitlines():

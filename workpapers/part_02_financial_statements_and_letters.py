@@ -15,11 +15,14 @@ def _note_text_to_doc(doc, text):
     from docx.shared import Pt
 
     def runs(par, segments):
-        for t, bold, italic, underline in segments:
+        from docx.enum.text import WD_COLOR_INDEX
+        for t, bold, italic, underline, gap in segments:
             r = par.add_run(t)
             r.bold = bool(bold)
             r.italic = bool(italic)
             r.underline = bool(underline)
+            if gap:                                   # [an item still to be completed] is highlighted so it cannot be missed
+                r.font.highlight_color = WD_COLOR_INDEX.YELLOW
 
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     _ALIGN = {"left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER, "right": WD_ALIGN_PARAGRAPH.RIGHT, "justify": WD_ALIGN_PARAGRAPH.JUSTIFY}
@@ -35,7 +38,7 @@ def _note_text_to_doc(doc, text):
             p = doc.add_paragraph()
             p.paragraph_format.space_before = Pt(8)
             p.paragraph_format.keep_with_next = True
-            runs(p, [(t, True, i_, u_) for t, _, i_, u_ in b["segments"]])
+            runs(p, [(t, True, i_, u_, g_) for t, _, i_, u_, g_ in b["segments"]])
             layout(p, b)
         elif b["type"] == "bullet":
             try:
@@ -54,7 +57,7 @@ def _note_text_to_doc(doc, text):
                     cell = cells[ci]
                     segs = r[ci]["segments"] if ci < len(r) else []
                     par = cell.paragraphs[0]
-                    runs(par, [(t, True if ri == 0 else bold, i_, u_) for t, bold, i_, u_ in segs])
+                    runs(par, [(t, True if ri == 0 else bold, i_, u_, g_) for t, bold, i_, u_, g_ in segs])
             _style_table(table)
             num_cols = [ci for ci in range(ncols) if any(ci < len(r) and r[ci]["num"] for r in rows[1:])]
             first_num = min(num_cols) if num_cols else ncols
@@ -353,12 +356,12 @@ def build_financial_statements_docx(engagement, statements, financial_statements
         _add_heading(doc, "Notes to the Financial Statements", level=1)
 
         _add_heading(doc, "1. General information", level=2)
-        doc.add_paragraph(fin.general_information_note(engagement.client, engagement))
+        _note_text_to_doc(doc, fin.general_information_note(engagement.client, engagement))
 
         _add_heading(doc, "2. Basis of preparation", level=2)
         basis_text = (financial_statements.basis_of_preparation if financial_statements else "") or fin.default_basis_of_preparation(
             engagement.reporting_framework, statements.get("asset_models"), engagement.period_start, engagement.period_end)
-        doc.add_paragraph(basis_text)
+        _note_text_to_doc(doc, basis_text)
         try:
             import going_concern_note as _gcn
             going_concern_default = _gcn.build_default(engagement, statements)
