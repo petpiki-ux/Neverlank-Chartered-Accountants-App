@@ -72,6 +72,36 @@ CATEGORY_BY_CODE = {c[0]: {
     "normal": c[4], "cf": c[5],
 } for c in FS_CATEGORIES}
 
+# ---- how an account is named in a note ----
+# A trial balance often names accounts "Admin expenses - trade union (NEC) dues" or "4010 - Sales". The financial statements' notes list the
+# account on its own under the note's heading, so the category prefix and any account number are dropped and the line starts with a capital.
+import re as _re_label
+
+_LABEL_CATEGORY_WORDS = (
+    "administrative expenses", "administration expenses", "administrative costs", "admin expenses", "admin costs", "admin",
+    "finance costs", "finance cost", "finance charges", "cost of sales", "cost of goods sold", "cost of production", "direct costs",
+    "distribution costs", "distribution expenses", "selling and distribution costs", "selling and distribution expenses", "selling expenses",
+    "marketing expenses", "operating expenses", "operating costs", "other operating expenses", "other expenses", "other income",
+    "staff costs", "employee costs", "general expenses",
+)
+_LABEL_PREFIXES = sorted({c[1].lower() for c in FS_CATEGORIES if c[2] == "PL"} | set(_LABEL_CATEGORY_WORDS), key=len, reverse=True)
+_LABEL_PREFIX_RE = _re_label.compile(r"^\s*(?:" + "|".join(_re_label.escape(w) for w in _LABEL_PREFIXES) + r")\s*[-\u2013\u2014:/]\s*(?=\S)", _re_label.I)
+_LABEL_NUMBER_RE = _re_label.compile(r"^\s*(?:\d{2,8}\s*[-\u2013:.](?!\d)\s*|(?!(?:19|20)\d\d\b)\d{3,8}\s+(?=[A-Za-z]))")
+
+
+def note_item_label(name):
+    """An account's name as a line in a note: account number and a leading category ("Admin expenses - ", "Finance costs - ") dropped, first
+    letter a capital, everything else as typed ("Admin expenses - trade union (NEC) dues" -> "Trade union (NEC) dues"). A name that is
+    nothing but the category or a number is left as it is."""
+    original = " ".join((name or "").split())
+    cleaned = original
+    for _ in range(2):   # a number in front of a category ("6100 - Admin expenses - rent") needs both removed
+        cleaned = _LABEL_NUMBER_RE.sub("", cleaned, count=1).strip()
+        cleaned = _LABEL_PREFIX_RE.sub("", cleaned, count=1).strip()
+    cleaned = cleaned or original
+    return cleaned[:1].upper() + cleaned[1:]
+
+
 TB_IMPORT_COLUMNS = [
     "Account Code", "Account Name",
     "Current Year Debit", "Current Year Credit",

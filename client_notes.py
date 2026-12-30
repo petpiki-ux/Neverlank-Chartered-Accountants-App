@@ -65,7 +65,8 @@ _PRODUCTION_WORDS = _re.compile(r"\b(plant|factory|manufactur\w*|production|dire
 
 def _pretty(name):
     """An account name as the firm prints it in a note: each word starts with a capital (acronyms kept), '(contra)' and other brackets dropped."""
-    n = _re.sub(r"\([^)]*\)", " ", name or "")
+    from financials import note_item_label
+    n = _re.sub(r"\([^)]*\)", " ", note_item_label(name))
     return " ".join(w[:1].upper() + w[1:] for w in n.split())
 
 

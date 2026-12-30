@@ -3,15 +3,9 @@
 See __init__.py: all parts share one set of names, exactly as the single file workpapers.py did."""
 import re
 
-_LEADING_ACCOUNT_NO = re.compile(r"^\s*(?:\d{2,8}\s*[-\u2013:.](?!\d)\s*|(?!(?:19|20)\d\d\b)\d{3,8}\s+(?=[A-Za-z]))")
-
-
 def _strip_account_number(name):
-    """Account numbers belong in the working papers, not in the issued financial
-    statements: drop a number typed at the front of an account name ("4010 - Sales",
-    "1200 Debtors"). A name that is only a number is left as it is."""
-    cleaned = _LEADING_ACCOUNT_NO.sub("", name or "", count=1).strip()
-    return cleaned or (name or "")
+    """A note line's text: no account number or leading category, first letter a capital (financials.note_item_label)."""
+    return fin.note_item_label(name)
 
 
 def build_financial_statements_docx(engagement, statements, financial_statements, directors_statement=None, audit_opinion=None, client_key_people=None):
@@ -353,7 +347,7 @@ def build_financial_statements_docx(engagement, statements, financial_statements
                 _extra_note_tables(doc, note)
                 continue
             account_rows = [
-                {"label": _strip_account_number(a["account_name"]),
+                {"label": a.get("label") or _strip_account_number(a["account_name"]),
                  "current": a["current"], "prior": a["prior"]}
                 for a in note["accounts"]
             ] + [{"label": "Total", "current": note["total"]["current"], "prior": note["total"]["prior"], "bold": True}]

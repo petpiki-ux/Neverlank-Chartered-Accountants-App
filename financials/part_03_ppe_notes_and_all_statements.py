@@ -571,6 +571,8 @@ def build_notes(lines, totals, ppe_movement=None, ppe_policy_text=None, raw_tota
             _round_note_rows(account_rows, codes, raw_totals, cur, pri)
         # A line with nothing in either year is not shown. Checked again here because whole-number rounding can turn a few cents into a nil line.
         account_rows = [r for r in account_rows if not (_is_nil(r["current"]) and _is_nil(r["prior"]))]
+        for r in account_rows:
+            r["label"] = note_item_label(r["account_name"])   # how the line reads in the note; account_name stays the trial balance's own
 
         number = next_number
         next_number += 1
