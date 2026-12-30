@@ -39,7 +39,7 @@ def _asset_model_overrides(engagement_id):
 def _get_or_create_directors_statement(engagement):
     record = DirectorsStatement.query.filter_by(engagement_id=engagement.id).first()
     if not record:
-        directors = ClientKeyPerson.query.filter_by(client_id=engagement.client_id, role="Director", status="Confirmed").order_by(ClientKeyPerson.id).all()
+        directors = ClientKeyPerson.with_role(engagement.client_id, "Director", status="Confirmed").order_by(ClientKeyPerson.id).all()
         record = DirectorsStatement(
             engagement_id=engagement.id, statement_text=fin.default_directors_statement_text(engagement),
             director1_name=directors[0].full_name if len(directors) > 0 else None,
@@ -80,7 +80,7 @@ def use_directors_on_file(engagement_id):
     engagement = Engagement.query.get_or_404(engagement_id)
     _ensure_engagement_access(engagement)
     record = _get_or_create_directors_statement(engagement)
-    directors = ClientKeyPerson.query.filter_by(client_id=engagement.client_id, role="Director", status="Confirmed").order_by(ClientKeyPerson.id).all()
+    directors = ClientKeyPerson.with_role(engagement.client_id, "Director", status="Confirmed").order_by(ClientKeyPerson.id).all()
     if not directors:
         flash("No confirmed Directors are on file for this client yet - add them on the client's Directors & Shareholders list first.", "danger")
         return redirect(url_for("engagements.view_engagement", engagement_id=engagement_id, tab="finalisation"))
@@ -1156,8 +1156,9 @@ def generate_financial_statements_docx(engagement_id):
     directors_statement = DirectorsStatement.query.filter_by(engagement_id=engagement_id).first()
     audit_opinion = AuditOpinion.query.filter_by(engagement_id=engagement_id).first()
     client_key_people = [
-        {"full_name": p.full_name, "role": p.role}
+        {"full_name": p.full_name, "role": r}   # a person with two roles (e.g. Director and Company Secretary) appears under each
         for p in ClientKeyPerson.query.filter_by(client_id=engagement.client_id, status="Confirmed").order_by(ClientKeyPerson.id).all()
+        for r in p.roles
     ]
     buf = wp.build_financial_statements_docx(
         engagement, statements, financial_statements,

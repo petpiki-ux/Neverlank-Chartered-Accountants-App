@@ -474,6 +474,7 @@ def _add_missing_columns():
             ("migrated_to_client", "BOOLEAN DEFAULT 0"),
         ],
         "client_key_person": [
+            ("also_roles", "VARCHAR(120)"),
             ("number_of_shares", "VARCHAR(50)"),
             ("shareholding_percentage", "VARCHAR(50)"),
             ("id_number", "VARCHAR(100)"),

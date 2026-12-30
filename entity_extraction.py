@@ -49,6 +49,7 @@ PEOPLE_TOOL = {
                         "full_name": {"type": "string", "description": "The person's or company's full name, exactly as written in the document."},
                         "holder_type": {"type": "string", "enum": ["Individual", "Company"], "description": "'Company' if this holder is a company, trust, fund or other legal entity (e.g. ends in Limited, (Pvt) Ltd, Inc, LLC, Holdings, Trust); otherwise 'Individual'."},
                         "role": {"type": "string", "enum": PERSON_ROLES, "description": "Their role. Use 'Other' if none of the listed roles fit."},
+                        "also_roles": {"type": "array", "items": {"type": "string", "enum": PERSON_ROLES}, "description": "Any OTHER roles the same person holds in the document (e.g. a Director who is also the Company Secretary). Do not repeat the main role. Leave empty if none."},
                         "number_of_shares": {
                             "type": "string",
                             "description": "The number of shares they hold, exactly as stated. Leave blank if not stated or not applicable to their role.",
@@ -94,8 +95,8 @@ SYSTEM_PROMPT = (
     "put its registration number in id_number, its country of incorporation in nationality and its "
     "registered office in address, when stated. Use each name exactly as written. If a person holds more "
     "than one of these roles, list them once under the most senior role that applies "
-    "(Director > Beneficial Owner > Shareholder > Company Secretary) and note their other "
-    "role(s) in other_notes. Fill in number_of_shares, shareholding_percentage, id_number, "
+    "(Director > Beneficial Owner > Shareholder > Company Secretary) and put their other "
+    "role(s) in also_roles (for example a Director who is also the Company Secretary). Fill in number_of_shares, shareholding_percentage, id_number, "
     "nationality and address only when the document actually states them for that person - "
     "leave a field blank rather than guessing or calculating one from another (e.g. never "
     "derive a percentage from a share count yourself). Do NOT invent people, companies, roles, or details "
@@ -219,9 +220,11 @@ def extract_people(text=None, page_images=None):
                 note = (p.get("other_notes") or "").strip()
                 if (p.get("holder_type") or "").strip().lower() == "company":
                     note = ("Corporate " + role.lower() + ". " + note).strip()
+                also = [r for r in PERSON_ROLES if r in (p.get("also_roles") or []) and r != role and r != "Other"]
                 cleaned.append({
                     "full_name": name[:200],
                     "role": role,
+                    "also_roles": ",".join(also),
                     "number_of_shares": (p.get("number_of_shares") or "").strip()[:50],
                     "shareholding_percentage": (p.get("shareholding_percentage") or "").strip()[:50],
                     "id_number": (p.get("id_number") or "").strip()[:100],

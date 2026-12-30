@@ -189,7 +189,7 @@ def view_engagement(engagement_id):
     # first time its own Save action is posted (same pattern as the
     # Financial Statements closing notes' own defaults).
     directors_statement = DirectorsStatement.query.filter_by(engagement_id=engagement_id).first()
-    suggested_directors = ClientKeyPerson.query.filter_by(client_id=engagement.client_id, role="Director", status="Confirmed").order_by(ClientKeyPerson.id).all()
+    suggested_directors = ClientKeyPerson.with_role(engagement.client_id, "Director", status="Confirmed").order_by(ClientKeyPerson.id).all()
     audit_opinion = AuditOpinion.query.filter_by(engagement_id=engagement_id).first()
     default_opinion_paragraphs = fin.default_audit_opinion_paragraphs(
         (audit_opinion.report_basis if audit_opinion else ("audit" if engagement.type == "Audit" else "review")),

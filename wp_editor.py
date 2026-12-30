@@ -110,7 +110,7 @@ def merge_context(engagement):
     fin_facts = facts.get("fin") or {}
     people = []
     try:
-        people = [(p.full_name, p.role) for p in ClientKeyPerson.query.filter_by(client_id=engagement.client_id, status="Confirmed").order_by(ClientKeyPerson.id).all()]
+        people = [(p.full_name, r) for p in ClientKeyPerson.query.filter_by(client_id=engagement.client_id, status="Confirmed").order_by(ClientKeyPerson.id).all() for r in p.roles]
     except Exception:
         db.session.rollback()
     bankers = [b.strip() for b in ((getattr(client, "bankers", None) or "").replace(";", "\n").splitlines()) if b.strip()] if client else []

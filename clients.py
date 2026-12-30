@@ -524,7 +524,7 @@ def add_vetting_from_key_person(client_id):
         flash(f"{person.full_name} is already on the vetting list.", "info")
         return _to_vetting(client.id)
     db.session.add(ClientSanctionsScreening(
-        client_id=client.id, individual_name=person.full_name, role_description=person.role,
+        client_id=client.id, individual_name=person.full_name, role_description=person.roles_label,
         order=max([s.order or 0 for s in client.sanctions_screenings], default=0) + 1, created_by_id=current_user.id))
     db.session.commit()
     flash(f"{person.full_name} added for sanctions and AML vetting.", "success")

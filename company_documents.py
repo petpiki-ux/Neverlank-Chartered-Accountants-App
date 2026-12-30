@@ -81,6 +81,56 @@ def _documents_dir():
     return directory
 
 
+def _norm_name(name):
+    return " ".join((name or "").split()).casefold()
+
+
+def _also_roles_from(values, main_role):
+    """Comma-separated extra roles from ticked boxes: only known roles, never the main one, in the standard order."""
+    chosen = set(values or [])
+    return ",".join(r for r in PERSON_ROLES if r in chosen and r != main_role and r != "Other") or None
+
+
+def _merge_role_into(person, role, also=None):
+    """Give an existing person another role instead of adding them a second time. Returns True if anything changed."""
+    wanted = [role] + [r for r in (also or "").split(",") if r]
+    new = [r for r in wanted if r in PERSON_ROLES and r not in person.roles and r != "Other"]
+    if not new:
+        return False
+    person.also_roles = ",".join(list(person.roles[1:]) + new)
+    return True
+
+
+def _new_people_only(client_id, people):
+    """People read from a document, minus anyone already on this client's list (matched by name, any role), so a document
+    read again, or a second document, never adds the same person twice. When the document gives an already-listed person
+    a role they don't hold yet (e.g. a Company Secretary who is also named as a Director), that role is added to them.
+    Returns (people to add, how many were already on file, names that gained a role)."""
+    existing = {_norm_name(k.full_name): k for k in ClientKeyPerson.query.filter_by(client_id=client_id).all()}
+    fresh, seen, matched, gained = [], set(), 0, []
+    for p in people:
+        key = _norm_name(p["full_name"])
+        if key in existing:
+            matched += 1
+            if _merge_role_into(existing[key], p["role"], p.get("also_roles")):
+                gained.append(f"{existing[key].full_name} ({existing[key].roles_label})")
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        fresh.append(p)
+    return fresh, matched, gained
+
+
+def _suggested_person(client_id, doc_id, p):
+    return ClientKeyPerson(
+        client_id=client_id, full_name=p["full_name"], role=p["role"], also_roles=p.get("also_roles") or None,
+        number_of_shares=p.get("number_of_shares") or None, shareholding_percentage=p.get("shareholding_percentage") or None,
+        id_number=p.get("id_number") or None, nationality=p.get("nationality") or None, address=p.get("address") or None,
+        details=p["details"] or None, status="Suggested", source_document_id=doc_id,
+    )
+
+
 def _allowed_company_doc_file(filename):
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     return ext in ALLOWED_COMPANY_DOC_EXTENSIONS
@@ -142,11 +192,13 @@ def upload_document(client_id):
     secretary_note = ""
     secretary = " ".join(request.form.get("company_secretary", "").split())[:200]
     if secretary:
-        same = [p for p in ClientKeyPerson.query.filter_by(client_id=client_id, role="Company Secretary").all()
-                if " ".join((p.full_name or "").split()).casefold() == secretary.casefold()]
+        same = [p for p in ClientKeyPerson.query.filter_by(client_id=client_id).all() if _norm_name(p.full_name) == _norm_name(secretary)]
         if same:
-            secretary_note = f" {secretary} is already recorded as Company Secretary."
             for p in same:
+                if _merge_role_into(p, "Company Secretary"):
+                    secretary_note = f" {p.full_name} is already on file as {p.role}, so is now also recorded as Company Secretary."
+                else:
+                    secretary_note = f" {secretary} is already recorded as Company Secretary."
                 if p.status != "Confirmed":
                     p.status, p.confirmed_by_id, p.confirmed_at = "Confirmed", current_user.id, datetime.utcnow()
         else:
@@ -193,22 +245,11 @@ def upload_document(client_id):
     doc.ai_status = ai_status
     doc.ai_error = ai_error
     doc.ai_processed_at = datetime.utcnow()
-    typed = " ".join(secretary.split()).casefold() if secretary else ""
-    people = [p for p in people if not (typed and p["role"] == "Company Secretary" and " ".join(p["full_name"].split()).casefold() == typed)]
+    people, already, gained = _new_people_only(client_id, people)
+    if gained:
+        secretary_note += " Roles added to people already on file: " + "; ".join(gained) + "."
     for p in people:
-        db.session.add(ClientKeyPerson(
-            client_id=client_id,
-            full_name=p["full_name"],
-            role=p["role"],
-            number_of_shares=p.get("number_of_shares") or None,
-            shareholding_percentage=p.get("shareholding_percentage") or None,
-            id_number=p.get("id_number") or None,
-            nationality=p.get("nationality") or None,
-            address=p.get("address") or None,
-            details=p["details"] or None,
-            status="Suggested",
-            source_document_id=doc.id,
-        ))
+        db.session.add(_suggested_person(client_id, doc.id, p))
     db.session.commit()
 
     if ai_status == "done":
@@ -246,29 +287,14 @@ def reprocess_document(doc_id):
     doc.ai_status = ai_status
     doc.ai_error = ai_error
     doc.ai_processed_at = datetime.utcnow()
-    # re-reading a document must not duplicate people already on file for this client
-    have = {" ".join((k.full_name or "").split()).casefold() for k in ClientKeyPerson.query.filter_by(client_id=doc.client_id).all()}
-    found = len(people)
-    people = [p for p in people if " ".join(p["full_name"].split()).casefold() not in have]
-    skipped = found - len(people)
+    people, skipped, gained = _new_people_only(doc.client_id, people)
     for p in people:
-        db.session.add(ClientKeyPerson(
-            client_id=doc.client_id,
-            full_name=p["full_name"],
-            role=p["role"],
-            number_of_shares=p.get("number_of_shares") or None,
-            shareholding_percentage=p.get("shareholding_percentage") or None,
-            id_number=p.get("id_number") or None,
-            nationality=p.get("nationality") or None,
-            address=p.get("address") or None,
-            details=p["details"] or None,
-            status="Suggested",
-            source_document_id=doc.id,
-        ))
+        db.session.add(_suggested_person(doc.client_id, doc.id, p))
     db.session.commit()
     if ai_status == "done":
         flash(f"Reprocessed - {len(people)} person(s) newly suggested (corporate shareholders included)."
-              + (f" {skipped} already on file by name, so not added again." if skipped else ""), "success")
+              + (f" {skipped} already on file by name, so not added again." if skipped else "")
+              + (" Roles added to people already on file: " + "; ".join(gained) + "." if gained else ""), "success")
     else:
         flash(f"Reprocessing failed: {ai_error}", "danger")
     return redirect(url_for("clients.view_client", client_id=doc.client_id))
@@ -323,10 +349,28 @@ def add_key_person(client_id):
         flash("Enter a name before adding a director/shareholder.", "danger")
         return redirect(url_for("clients.view_client", client_id=client_id))
     role = request.form.get("role", "Other").strip()
+    role = role if role in PERSON_ROLES else "Other"
+    also = _also_roles_from(request.form.getlist("also_roles"), role)
+    # the same person already on the list: give them the extra role rather than adding them twice
+    existing = next((k for k in ClientKeyPerson.query.filter_by(client_id=client_id).all() if _norm_name(k.full_name) == _norm_name(full_name)), None)
+    if existing:
+        changed = _merge_role_into(existing, role, also)
+        if existing.status != "Confirmed":
+            existing.status, existing.confirmed_by_id, existing.confirmed_at = "Confirmed", current_user.id, datetime.utcnow()
+            changed = True
+        extra = request.form.get("details", "").strip()
+        if extra and extra not in (existing.details or ""):
+            existing.details = ((existing.details + "; ") if existing.details else "") + extra
+            changed = True
+        db.session.commit()
+        flash(f"{existing.full_name} was already on the list as {existing.role} - now recorded as {existing.roles_label}." if changed
+              else f"{existing.full_name} is already on the list as {existing.roles_label}.", "success" if changed else "info")
+        return redirect(url_for("clients.view_client", client_id=client_id))
     db.session.add(ClientKeyPerson(
         client_id=client_id,
         full_name=full_name,
-        role=role if role in PERSON_ROLES else "Other",
+        role=role,
+        also_roles=also,
         number_of_shares=request.form.get("number_of_shares", "").strip() or None,
         shareholding_percentage=request.form.get("shareholding_percentage", "").strip() or None,
         id_number=request.form.get("id_number", "").strip() or None,
@@ -355,6 +399,7 @@ def update_key_person(person_id):
     person.full_name = full_name
     role = request.form.get("role", person.role).strip()
     person.role = role if role in PERSON_ROLES else person.role
+    person.also_roles = _also_roles_from(request.form.getlist("also_roles"), person.role)
     person.number_of_shares = request.form.get("number_of_shares", "").strip() or None
     person.shareholding_percentage = request.form.get("shareholding_percentage", "").strip() or None
     person.id_number = request.form.get("id_number", "").strip() or None

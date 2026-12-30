@@ -236,6 +236,9 @@ class ClientKeyPerson(db.Model):
     client_id = db.Column(db.Integer, db.ForeignKey("client.id"), nullable=False)
     full_name = db.Column(db.String(200), nullable=False)
     role = db.Column(db.String(30), nullable=False, default="Other")
+    # Other roles the same person also holds, e.g. a Director who is also the Company Secretary: comma-separated
+    # names from PERSON_ROLES (never the main role). One row per person, however many roles they hold.
+    also_roles = db.Column(db.String(120))
     # Number of shares, shareholding %, ID/passport number, nationality and
     # address each get their own field (previously all jumbled into one
     # free-text "details" box) so they can be read, sorted and reused
@@ -275,6 +278,37 @@ class ClientKeyPerson(db.Model):
 
     def __repr__(self):
         return f"<ClientKeyPerson {self.full_name!r} role={self.role!r} status={self.status!r}>"
+
+    @property
+    def roles(self):
+        """Every role this person holds: the main role first, then any also_roles."""
+        extra = [r.strip() for r in (self.also_roles or "").split(",")]
+        return [self.role] + [r for r in extra if r in PERSON_ROLES and r != self.role]
+
+    @property
+    def roles_label(self):
+        return " + ".join(self.roles)
+
+    def has_role(self, role):
+        return role in self.roles
+
+    @property
+    def is_director(self):
+        return self.has_role("Director")
+
+    @property
+    def is_secretary(self):
+        return self.has_role("Company Secretary")
+
+    @staticmethod
+    def with_role(client_id, role, status=None):
+        """Query for a client's people who hold `role`, as their main role or as an extra one."""
+        q = ClientKeyPerson.query.filter(
+            ClientKeyPerson.client_id == client_id,
+            db.or_(ClientKeyPerson.role == role, ClientKeyPerson.also_roles.contains(role)))
+        if status:
+            q = q.filter(ClientKeyPerson.status == status)
+        return q
 
 
 # ---------- Understanding the Entity's Business - public information scan ----------
