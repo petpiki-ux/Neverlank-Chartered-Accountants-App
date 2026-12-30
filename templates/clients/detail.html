@@ -424,8 +424,12 @@
   {% endif %}
 </div>
 
-{% macro also_boxes(p) %}<div style="font-size:11.5px;margin-top:3px;line-height:1.5;">Also:
-  {% for r in person_roles if r != 'Other' %}<label style="display:inline-block;margin:0 6px 0 0;font-weight:normal;white-space:nowrap;"><input type="checkbox" name="also_roles" value="{{ r }}" {% if p and r in p.roles and r != p.role %}checked{% endif %} style="width:auto;margin:0 2px 0 0;"> {{ r }}</label>{% endfor %}</div>{% endmacro %}
+{% set role_choices = person_roles + ['Director + Company Secretary'] %}
+{% macro role_select(p, css) %}<select name="role" style="{{ css }}">
+  {% set cur = p.role_choice if p else '' %}
+  {% for r in role_choices %}<option value="{{ r }}" {% if cur == r %}selected{% endif %}>{{ r }}</option>{% endfor %}
+  {% if p and cur not in role_choices %}<option value="{{ cur }}" selected>{{ cur }}</option>{% endif %}
+</select>{% if p and p.holds_shares and 'Shareholder' not in p.explicit_roles %}<div class="muted" style="font-size:11px;">+ Shareholder (holds shares)</div>{% endif %}{% endmacro %}
 <div class="card">
   <div class="page-header" style="margin-bottom:6px;">
     <h3 class="mt-0">Directors &amp; Shareholders</h3>
@@ -436,9 +440,9 @@
     {% endif %}
   </div>
   <p class="muted" style="font-size:11.5px;margin-top:-6px;">
-    Number of shares, shareholding %, ID number, nationality and address each have their own field below. A person who
-    holds two roles (for example a Director who is also the Company Secretary) is listed once - tick the "Also" roles
-    under their main role. Anything else stated (date of appointment, etc.) goes under "Other notes".
+    Number of shares, shareholding %, ID number, nationality and address each have their own field below. Anyone with
+    shares is a Shareholder automatically. A person who is both Director and Company Secretary is listed once - pick
+    "Director + Company Secretary" as the role. Anything else stated (date of appointment, etc.) goes under "Other notes".
   </p>
   {% set secretaries = client.key_people|selectattr('is_secretary')|list %}
   <div style="background:#f8f6f0;border:1px solid #e5dcc3;border-radius:6px;padding:10px 12px;margin:0 0 12px;">
@@ -447,7 +451,6 @@
     {% if can_manage_company_documents %}
     <form method="post" action="{{ url_for('company_documents.add_key_person', client_id=client.id) }}" class="form-row" style="align-items:flex-end;margin-top:8px;flex-wrap:wrap;">
       <input type="hidden" name="role" value="Company Secretary">
-      <input type="hidden" name="secretary_bar" value="1">
       <div><label for="sec_name">{% if secretaries %}Add another Company Secretary{% else %}Add the Company Secretary{% endif %}</label><input type="text" id="sec_name" name="full_name" maxlength="200" placeholder="Full name (or firm name)" required></div>
       <div><label for="sec_details">Details (optional)</label><input type="text" id="sec_details" name="details" placeholder="e.g. date of appointment, address"></div>
       <div><button type="submit" class="btn small gold" style="margin-bottom:0;">Add Company Secretary</button></div>
@@ -465,10 +468,7 @@
         <tr>
           <td><input type="text" name="full_name" value="{{ p.full_name }}" style="min-width:150px;margin-bottom:0;"></td>
           <td>
-            <select name="role" style="margin-bottom:0;min-width:150px;">
-              {% for r in person_roles %}<option value="{{ r }}" {% if p.role==r %}selected{% endif %}>{{ r }}</option>{% endfor %}
-            </select>
-            {{ also_boxes(p) }}
+            {{ role_select(p, "margin-bottom:0;min-width:190px;") }}
           </td>
           <td><input type="text" name="number_of_shares" value="{{ p.number_of_shares or '' }}" style="min-width:80px;margin-bottom:0;"></td>
           <td><input type="text" name="shareholding_percentage" value="{{ p.shareholding_percentage or '' }}" style="min-width:70px;margin-bottom:0;"></td>
@@ -501,10 +501,7 @@
             {% if p.needs_detail_review %}<div class="badge risk-Medium" style="margin-top:4px;">AI-split - please check</div>{% endif %}
           </td>
           <td>
-            <select name="role" style="margin-bottom:0;min-width:150px;">
-              {% for r in person_roles %}<option value="{{ r }}" {% if p.role==r %}selected{% endif %}>{{ r }}</option>{% endfor %}
-            </select>
-            {{ also_boxes(p) }}
+            {{ role_select(p, "margin-bottom:0;min-width:190px;") }}
           </td>
           <td><input type="text" name="number_of_shares" value="{{ p.number_of_shares or '' }}" style="min-width:80px;margin-bottom:0;"></td>
           <td><input type="text" name="shareholding_percentage" value="{{ p.shareholding_percentage or '' }}" style="min-width:70px;margin-bottom:0;"></td>
@@ -534,9 +531,8 @@
     <div>
       <label for="kp_role">Role</label>
       <select id="kp_role" name="role">
-        {% for r in person_roles %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+        {% for r in role_choices %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
       </select>
-      {{ also_boxes(none) }}
     </div>
     <div><label for="kp_shares">No. of shares</label><input type="text" id="kp_shares" name="number_of_shares"></div>
     <div><label for="kp_shareholding">Shareholding %</label><input type="text" id="kp_shareholding" name="shareholding_percentage" placeholder="e.g. 25%"></div>

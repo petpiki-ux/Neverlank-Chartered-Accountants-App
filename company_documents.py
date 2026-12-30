@@ -85,19 +85,37 @@ def _norm_name(name):
     return " ".join((name or "").split()).casefold()
 
 
-def _also_roles_from(values, main_role):
-    """Comma-separated extra roles from ticked boxes: only known roles, never the main one, in the standard order."""
-    chosen = set(values or [])
-    return ",".join(r for r in PERSON_ROLES if r in chosen and r != main_role and r != "Other") or None
+ROLE_JOINER = "+"
+
+
+def _canonical_roles(roles):
+    """Known roles only, once each, in the standard order (Director first ... Company Secretary, Other last)."""
+    chosen = {r for r in roles if r in PERSON_ROLES}
+    return [r for r in PERSON_ROLES if r in chosen]
+
+
+def _set_roles(person, roles):
+    roles = _canonical_roles(roles) or ["Other"]
+    if len(roles) > 1 and "Other" in roles:
+        roles.remove("Other")
+    person.role, person.also_roles = roles[0], (",".join(roles[1:]) or None)
+
+
+def _parse_role_choice(raw):
+    """The Role dropdown's value ('Director' or 'Director + Company Secretary') -> (main role, also_roles text or None)."""
+    roles = _canonical_roles(x.strip() for x in (raw or "").split(ROLE_JOINER))
+    if not roles:
+        return "Other", None
+    return roles[0], (",".join(roles[1:]) or None)
 
 
 def _merge_role_into(person, role, also=None):
     """Give an existing person another role instead of adding them a second time. Returns True if anything changed."""
     wanted = [role] + [r for r in (also or "").split(",") if r]
-    new = [r for r in wanted if r in PERSON_ROLES and r not in person.roles and r != "Other"]
-    if not new:
+    have = person.roles   # includes Shareholder when they hold shares
+    if not any(r in PERSON_ROLES and r != "Other" and r not in have for r in wanted):
         return False
-    person.also_roles = ",".join(list(person.roles[1:]) + new)
+    _set_roles(person, person.explicit_roles + wanted)
     return True
 
 
@@ -348,9 +366,7 @@ def add_key_person(client_id):
     if not full_name:
         flash("Enter a name before adding a director/shareholder.", "danger")
         return redirect(url_for("clients.view_client", client_id=client_id))
-    role = request.form.get("role", "Other").strip()
-    role = role if role in PERSON_ROLES else "Other"
-    also = _also_roles_from(request.form.getlist("also_roles"), role)
+    role, also = _parse_role_choice(request.form.get("role", "Other"))
     # the same person already on the list: give them the extra role rather than adding them twice
     existing = next((k for k in ClientKeyPerson.query.filter_by(client_id=client_id).all() if _norm_name(k.full_name) == _norm_name(full_name)), None)
     if existing:
@@ -398,8 +414,7 @@ def update_key_person(person_id):
         return redirect(url_for("clients.view_client", client_id=person.client_id))
     person.full_name = full_name
     role = request.form.get("role", person.role).strip()
-    person.role = role if role in PERSON_ROLES else person.role
-    person.also_roles = _also_roles_from(request.form.getlist("also_roles"), person.role)
+    person.role, person.also_roles = _parse_role_choice(role) if role else (person.role, person.also_roles)
     person.number_of_shares = request.form.get("number_of_shares", "").strip() or None
     person.shareholding_percentage = request.form.get("shareholding_percentage", "").strip() or None
     person.id_number = request.form.get("id_number", "").strip() or None

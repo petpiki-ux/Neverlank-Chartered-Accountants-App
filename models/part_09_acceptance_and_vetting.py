@@ -280,14 +280,32 @@ class ClientKeyPerson(db.Model):
         return f"<ClientKeyPerson {self.full_name!r} role={self.role!r} status={self.status!r}>"
 
     @property
-    def roles(self):
-        """Every role this person holds: the main role first, then any also_roles."""
+    def explicit_roles(self):
+        """The roles set on the person: the main role first, then any also_roles."""
         extra = [r.strip() for r in (self.also_roles or "").split(",")]
         return [self.role] + [r for r in extra if r in PERSON_ROLES and r != self.role]
 
     @property
+    def holds_shares(self):
+        return bool((self.number_of_shares or "").strip() or (self.shareholding_percentage or "").strip())
+
+    @property
+    def roles(self):
+        """Every role this person holds. Anyone with a share count or a shareholding % is a Shareholder as well,
+        without having to say so."""
+        roles = self.explicit_roles
+        if self.holds_shares and "Shareholder" not in roles:
+            roles = roles + ["Shareholder"]
+        return roles
+
+    @property
     def roles_label(self):
         return " + ".join(self.roles)
+
+    @property
+    def role_choice(self):
+        """The role as the Role dropdown shows it (the roles set on the person, e.g. 'Director + Company Secretary')."""
+        return " + ".join(self.explicit_roles)
 
     def has_role(self, role):
         return role in self.roles
@@ -302,10 +320,12 @@ class ClientKeyPerson(db.Model):
 
     @staticmethod
     def with_role(client_id, role, status=None):
-        """Query for a client's people who hold `role`, as their main role or as an extra one."""
-        q = ClientKeyPerson.query.filter(
-            ClientKeyPerson.client_id == client_id,
-            db.or_(ClientKeyPerson.role == role, ClientKeyPerson.also_roles.contains(role)))
+        """Query for a client's people who hold `role`, as their main role or as an extra one (and anyone holding shares is a Shareholder)."""
+        match = [ClientKeyPerson.role == role, ClientKeyPerson.also_roles.contains(role)]
+        if role == "Shareholder":
+            match += [db.and_(ClientKeyPerson.number_of_shares.isnot(None), ClientKeyPerson.number_of_shares != ""),
+                      db.and_(ClientKeyPerson.shareholding_percentage.isnot(None), ClientKeyPerson.shareholding_percentage != "")]
+        q = ClientKeyPerson.query.filter(ClientKeyPerson.client_id == client_id, db.or_(*match))
         if status:
             q = q.filter(ClientKeyPerson.status == status)
         return q
