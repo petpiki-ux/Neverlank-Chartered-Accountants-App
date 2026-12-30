@@ -37,7 +37,7 @@ MAX_TEXT_CHARS = 60000  # generous for a company registration document; truncate
 
 PEOPLE_TOOL = {
     "name": "record_company_people",
-    "description": "Record every director, shareholder, beneficial owner, or company secretary named in this document.",
+    "description": "Record every director, shareholder, beneficial owner, or company secretary named in this document - individuals AND companies/other legal entities (a company can be a shareholder or a director).",
     "input_schema": {
         "type": "object",
         "properties": {
@@ -46,7 +46,8 @@ PEOPLE_TOOL = {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "full_name": {"type": "string", "description": "The person's full name, exactly as written in the document."},
+                        "full_name": {"type": "string", "description": "The person's or company's full name, exactly as written in the document."},
+                        "holder_type": {"type": "string", "enum": ["Individual", "Company"], "description": "'Company' if this holder is a company, trust, fund or other legal entity (e.g. ends in Limited, (Pvt) Ltd, Inc, LLC, Holdings, Trust); otherwise 'Individual'."},
                         "role": {"type": "string", "enum": PERSON_ROLES, "description": "Their role. Use 'Other' if none of the listed roles fit."},
                         "number_of_shares": {
                             "type": "string",
@@ -58,15 +59,15 @@ PEOPLE_TOOL = {
                         },
                         "id_number": {
                             "type": "string",
-                            "description": "National ID or passport number, exactly as stated. Leave blank if not stated.",
+                            "description": "National ID or passport number for an individual, or the registration/incorporation number for a company, exactly as stated. Leave blank if not stated.",
                         },
                         "nationality": {
                             "type": "string",
-                            "description": "Nationality, exactly as stated. Leave blank if not stated.",
+                            "description": "Nationality for an individual, or the country of incorporation/registration for a company, exactly as stated. Leave blank if not stated.",
                         },
                         "address": {
                             "type": "string",
-                            "description": "Residential or registered address, exactly as stated. Leave blank if not stated.",
+                            "description": "Residential address for an individual, or registered office for a company, exactly as stated. Leave blank if not stated.",
                         },
                         "other_notes": {
                             "type": "string",
@@ -86,16 +87,20 @@ SYSTEM_PROMPT = (
     "document (for example a Certificate of Incorporation, a CR6 Return of Directors, a CR5, "
     "Memorandum & Articles of Association, or a share register) for an audit firm's Client "
     "Acceptance / AML-KYC records. Read the document carefully and call record_company_people "
-    "with every individual actually named as a Director, Shareholder, Beneficial Owner, or "
-    "Company Secretary. Use each person's full name exactly as written. If a person holds more "
+    "with every individual AND every company or other legal entity actually named as a Director, "
+    "Shareholder, Beneficial Owner, or Company Secretary. Corporate shareholders (e.g. a holding "
+    "company or foreign parent that owns shares) MUST be included, with holder_type 'Company' - "
+    "they matter for ownership and sanctions screening just as much as individuals. For a company, "
+    "put its registration number in id_number, its country of incorporation in nationality and its "
+    "registered office in address, when stated. Use each name exactly as written. If a person holds more "
     "than one of these roles, list them once under the most senior role that applies "
     "(Director > Beneficial Owner > Shareholder > Company Secretary) and note their other "
     "role(s) in other_notes. Fill in number_of_shares, shareholding_percentage, id_number, "
     "nationality and address only when the document actually states them for that person - "
     "leave a field blank rather than guessing or calculating one from another (e.g. never "
-    "derive a percentage from a share count yourself). Do NOT invent people, roles, or details "
+    "derive a percentage from a share count yourself). Do NOT invent people, companies, roles, or details "
     "that are not actually stated in the document - if you are not sure a name refers to a real "
-    "person holding one of these roles, leave them out. If the document names no such people at "
+    "person or entity holding one of these roles, leave them out. If the document names no such people at "
     "all, call the tool with an empty people list rather than not calling it."
 )
 
@@ -181,9 +186,9 @@ def extract_people(text=None, page_images=None):
                 "type": "image",
                 "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(img_bytes).decode("ascii")},
             })
-        content.append({"type": "text", "text": "Extract every director/shareholder/beneficial owner/company secretary shown in the page image(s) above."})
+        content.append({"type": "text", "text": "Extract every director/shareholder/beneficial owner/company secretary (individuals and corporate holders) shown in the page image(s) above."})
     else:
-        content.append({"type": "text", "text": f"Extract every director/shareholder/beneficial owner/company secretary from this document text:\n\n{text[:MAX_TEXT_CHARS]}"})
+        content.append({"type": "text", "text": f"Extract every director/shareholder/beneficial owner/company secretary (individuals and corporate holders) from this document text:\n\n{text[:MAX_TEXT_CHARS]}"})
 
     # Client construction and the API call are both wrapped here - neither
     # should ever be allowed to raise out of this function and take a
@@ -211,6 +216,9 @@ def extract_people(text=None, page_images=None):
                 if not name:
                     continue
                 role = p.get("role") if p.get("role") in PERSON_ROLES else "Other"
+                note = (p.get("other_notes") or "").strip()
+                if (p.get("holder_type") or "").strip().lower() == "company":
+                    note = ("Corporate " + role.lower() + ". " + note).strip()
                 cleaned.append({
                     "full_name": name[:200],
                     "role": role,
@@ -219,7 +227,7 @@ def extract_people(text=None, page_images=None):
                     "id_number": (p.get("id_number") or "").strip()[:100],
                     "nationality": (p.get("nationality") or "").strip()[:100],
                     "address": (p.get("address") or "").strip()[:300],
-                    "details": (p.get("other_notes") or "").strip()[:500],
+                    "details": note[:500],
                 })
             return cleaned, "done", None
     return [], "error", "The model didn't return a structured result - try again, or add the people manually."

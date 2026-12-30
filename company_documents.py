@@ -246,6 +246,11 @@ def reprocess_document(doc_id):
     doc.ai_status = ai_status
     doc.ai_error = ai_error
     doc.ai_processed_at = datetime.utcnow()
+    # re-reading a document must not duplicate people already on file for this client
+    have = {" ".join((k.full_name or "").split()).casefold() for k in ClientKeyPerson.query.filter_by(client_id=doc.client_id).all()}
+    found = len(people)
+    people = [p for p in people if " ".join(p["full_name"].split()).casefold() not in have]
+    skipped = found - len(people)
     for p in people:
         db.session.add(ClientKeyPerson(
             client_id=doc.client_id,
@@ -262,7 +267,8 @@ def reprocess_document(doc_id):
         ))
     db.session.commit()
     if ai_status == "done":
-        flash(f"Reprocessed - {len(people)} person(s) newly suggested (existing entries below are untouched, so check for duplicates).", "success")
+        flash(f"Reprocessed - {len(people)} person(s) newly suggested (corporate shareholders included)."
+              + (f" {skipped} already on file by name, so not added again." if skipped else ""), "success")
     else:
         flash(f"Reprocessing failed: {ai_error}", "danger")
     return redirect(url_for("clients.view_client", client_id=doc.client_id))
