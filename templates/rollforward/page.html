@@ -17,7 +17,7 @@
 <div class="card">
   <p class="muted" style="font-size:12.5px;margin-top:0;">Brings last year's finished figures into this year, so the comparatives, the opening position, last year's cash flow and the opening asset register do not have to be typed or imported again. Nothing is written until you tick the confirmation at the bottom. This year's own (current year) trial balance figures are never changed, and last year's engagement is not edited.</p>
   {% if not candidates %}
-    <div class="empty-state">This client has no earlier engagement with a trial balance that ended before {{ start.strftime('%d %B %Y') if start else 'this period starts' }}. Finish last year's engagement (or upload its trial balance there) first, or import the prior-year trial balance directly on the Trial Balance tab.</div>
+    <div class="empty-state">This client has no earlier engagement with a trial balance that ended before {{ start.strftime('%d %B %Y') if start else 'this period starts' }}. Finish last year's engagement (or upload its trial balance there) first, or import the prior-year trial balance directly on the Trial Balance tab.{% if not engagement.period_start %} If last year's engagement exists but ends after that date, set <strong>Period start</strong> on this engagement's edit page to the day after last year ended.{% endif %}</div>
   {% else %}
   <form method="get" class="form-row" style="align-items:flex-end;">
     <div style="grid-column: span 2;"><label for="rf_source">Last year's engagement</label>
@@ -26,7 +26,8 @@
       </select></div>
     <noscript><div><button class="btn secondary" style="margin-bottom:14px;">Show</button></div></noscript>
   </form>
-  {% if candidates and not candidates[0][1] %}<div class="cf-banner" style="border-left:4px solid #b8860b;">None of this client's engagements ends on the day before this period starts{% if start %} ({{ (start - one_day).strftime('%d %B %Y') }}){% endif %}. Check you are rolling forward from the right year.</div>{% endif %}
+  {% if candidates and not candidates[0][1] %}<div class="cf-banner" style="border-left:4px solid #b8860b;">None of this client's engagements ends on the day before this period starts{% if start %} ({{ (start - one_day).strftime('%d %B %Y') }}){% endif %}. Check you are rolling forward from the right year.
+    {% if not engagement.period_start %}If this year did not start on {{ start.strftime('%d %B %Y') if start else 'that date' }} (for example a short or long first period), set <strong>Period start</strong> on the engagement's edit page and come back - the start date is only a twelve-months-back guess until you do.{% endif %}</div>{% endif %}
   {% endif %}
 </div>
 
@@ -65,7 +66,7 @@
 
   <div class="card">
     <label style="display:flex;gap:8px;align-items:flex-start;"><input type="checkbox" name="cashflow" value="1" {% if plan.cf_ok and plan.cf %}checked{% else %}disabled{% endif %} style="margin-top:4px;">
-      <span><strong>3. Prior-year cash flow</strong> - last year's statement of cash flows becomes this year's comparative.</span></label>
+      <span><strong>3. Prior-year cash flow</strong> - last year's statement of cash flows becomes this year's comparative, so the comparative columns of the Statement of Cash Flows are filled. After the roll forward the app checks that last year's closing cash is this year's opening cash and that this year's cash flow reconciles.</span></label>
     {% if plan.cf_ok and plan.cf %}
     <p class="muted" style="font-size:12.5px;margin:6px 0 6px 24px;">{{ plan.cf|length }} lines, cash at the beginning of last year {{ amt(plan.cf_open) }}.{% if plan.cf_existing %} <strong>{{ plan.cf_existing }} comparative lines already saved here will be replaced.</strong>{% endif %}</p>
     <div class="tbl-scroll" style="margin-left:24px;"><table>

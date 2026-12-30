@@ -61,17 +61,31 @@ def candidate_sources(engagement):
     """The same client's other engagements that have a trial balance and finished before this one starts, the year before first:
     [(engagement, exact)] where exact = it ended on the day before this period starts."""
     start = target_start(engagement)
-    out = []
-    for e in Engagement.query.filter(Engagement.client_id == engagement.client_id, Engagement.id != engagement.id).all():
-        if not e.period_end or not user_can_access_engagement(current_user, e):
-            continue
-        if start and e.period_end >= start:
-            continue
-        tb = TrialBalance.query.filter_by(engagement_id=e.id).first()
-        if not tb or tb.not_applicable or not tb.lines:
-            continue
-        out.append((e, bool(start and e.period_end == start - timedelta(days=1))))
-    out.sort(key=lambda x: (not x[1], -(x[0].period_end.toordinal())))
+    explicit_start = bool(getattr(engagement, "period_start", None))
+
+    def _find(relaxed):
+        out = []
+        for e in Engagement.query.filter(Engagement.client_id == engagement.client_id, Engagement.id != engagement.id).all():
+            if not e.period_end or not user_can_access_engagement(current_user, e):
+                continue
+            if relaxed:
+                if engagement.period_end and e.period_end >= engagement.period_end:
+                    continue
+            elif start and e.period_end >= start:
+                continue
+            tb = TrialBalance.query.filter_by(engagement_id=e.id).first()
+            if not tb or tb.not_applicable or not tb.lines:
+                continue
+            out.append((e, bool(start and e.period_end == start - timedelta(days=1))))
+        out.sort(key=lambda x: (not x[1], -(x[0].period_end.toordinal())))
+        return out
+
+    out = _find(False)
+    # No Period start has been typed on this engagement, so its start is only a twelve-months-back guess. An earlier year that ends AFTER that
+    # guessed start (say last year ended 31 December and this one ends 30 November) is then the real last year, so offer it with a warning
+    # (the page tells the preparer to set the Period start) rather than refusing the roll forward.
+    if not out and not explicit_start:
+        out = _find(True)
     return out
 
 
@@ -313,6 +327,43 @@ def build_plan(target, src):
     return plan
 
 
+# ---------------------------------------------------------------------------------------------------- the check that it reaches the cash flow
+
+def _cash_flow_of(eng_row):
+    import engagements as eng
+    tb = TrialBalance.query.filter_by(engagement_id=eng_row.id).first()
+    if tb is None:
+        return None
+    _, _, cdicts, adicts = eng._ppe_plain_data(eng_row.id)
+    movement, policy = eng._ppe_movement_and_policy(cdicts, adicts, eng_row.period_end, getattr(eng_row, "period_start", None))
+    st = fin.build_all_statements(tb.lines, tb.adjustments, reporting_framework=eng_row.reporting_framework, cash_flow_method=eng_row.cash_flow_method,
+                                  ppe_movement=movement, ppe_policy_text=policy, whole_numbers=False, asset_models=eng._asset_model_overrides(eng_row.id))
+    return st.get("cf")
+
+
+def cash_flow_tie_out(target, src):
+    """After a roll forward: does this year's cash flow statement start from where last year's finished? Returns (ok, message).
+    Last year's closing cash must equal the cash at the beginning of this year (which comes from the comparative balances just brought across),
+    and this year's cash flow must reconcile to the trial balance's closing cash. Never raises."""
+    try:
+        scf, tcf = _cash_flow_of(src), _cash_flow_of(target)
+        if not scf or not tcf:
+            return None, ""
+        last_close, this_open = r2(scf.get("cash_close_actual") or 0.0), r2(tcf.get("cash_open") or 0.0)
+        variance = r2(tcf.get("variance") or 0.0)
+        problems = []
+        if abs(last_close - this_open) >= 0.01:
+            problems.append(f"last year's closing cash is {last_close:,.2f} but this year's cash flow opens with {this_open:,.2f}")
+        if abs(variance) >= 0.01:
+            problems.append(f"this year's cash flow does not reconcile to the trial balance's closing cash (difference {variance:,.2f}) - see the cash flow variance finder")
+        if problems:
+            return False, "Cash flow check: " + "; ".join(problems) + "."
+        return True, f"Cash flow check: last year's closing cash {last_close:,.2f} is this year's opening cash, and this year's cash flow reconciles to the trial balance."
+    except Exception:
+        db.session.rollback()
+        return None, ""
+
+
 # ---------------------------------------------------------------------------------------------------- applying
 
 def apply_comparatives(target, src, plan):
@@ -450,6 +501,10 @@ def apply(engagement_id):
         done.append(f"opening asset register ({n} assets)")
     db.session.commit()
     flash(f"Rolled forward from {src.title}: " + "; ".join(done) + "." if done else "Nothing was changed.", "success" if done else "info")
+    if done:
+        ok, msg = cash_flow_tie_out(target, src)
+        if msg:
+            flash(msg, "success" if ok else "warning")
     for e in plan["errors"]:
         flash(e, "warning")
     return redirect(url_for("engagements.view_engagement", engagement_id=target.id, tab="trial_balance"))
