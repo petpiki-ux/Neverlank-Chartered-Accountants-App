@@ -9,7 +9,7 @@ Markup (one block per line group, blank lines between blocks):
     - text                       a bullet
     | a | b | c |                consecutive lines make a table; the first line is the header
     plain text                   a paragraph
-  **bold** works inside any of them.
+  **bold**, ~~italic~~ and ++underline++ work inside any of them.
 
 `parse_blocks(text)` turns that into blocks for the Word pack and the Finalisation preview. Text with none of this markup (every older
 saved note) comes out as plain paragraphs."""
@@ -190,15 +190,23 @@ def build_default(engagement, statements):
 # ------------------------------------------------------------------ reading the markup
 
 def _segments(text):
-    segs = []
-    for i, part in enumerate(re.split(r"\*\*", text)):
-        if part:
-            segs.append((part, i % 2 == 1))
+    """The text split into (text, bold, italic, underline) runs by the **, ~~ and ++ markers."""
+    segs, state, buf = [], {"**": False, "~~": False, "++": False}, ""
+    for part in re.split(r"(\*\*|~~|\+\+)", text):
+        if part in state:
+            if buf:
+                segs.append((buf, state["**"], state["~~"], state["++"]))
+                buf = ""
+            state[part] = not state[part]
+        else:
+            buf += part
+    if buf:
+        segs.append((buf, state["**"], state["~~"], state["++"]))
     return segs
 
 
 def parse_blocks(text):
-    """Blocks of a note's text: {"type": "heading"|"para"|"bullet"|"table", ...}. "segments" is a list of (text, bold) for heading, para and
+    """Blocks of a note's text: {"type": "heading"|"para"|"bullet"|"table", ...}. "segments" is a list of (text, bold, italic, underline) for heading, para and
     bullet; a table has "rows" (list of rows, each a list of {"segments", "num"}) with the first row the header."""
     blocks, table = [], None
     for raw in (text or "").splitlines():
@@ -208,7 +216,7 @@ def parse_blocks(text):
             if table is None:
                 table = {"type": "table", "rows": []}
                 blocks.append(table)
-            table["rows"].append([{"segments": _segments(c), "num": bool(_NUM_RE.match(c.replace("**", "").strip())) and bool(c.strip())} for c in cells])
+            table["rows"].append([{"segments": _segments(c), "num": bool(_NUM_RE.match(re.sub(r"\*\*|~~|\+\+", "", c).strip())) and bool(c.strip())} for c in cells])
             continue
         table = None
         if not line:

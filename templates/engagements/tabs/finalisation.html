@@ -870,14 +870,15 @@
 
     {% set next_num = (statements.notes[-1].number + 1) if statements.notes else 4 %}
     <div id="closing-notes"></div>
+    {% macro segs(list) %}{% for t, b_, i_, u_ in list %}{% set x = t %}{% if u_ %}<u>{% endif %}{% if i_ %}<em>{% endif %}{% if b_ %}<strong>{% endif %}{{ t }}{% if b_ %}</strong>{% endif %}{% if i_ %}</em>{% endif %}{% if u_ %}</u>{% endif %}{% endfor %}{% endmacro %}
     {% macro closing_note_block(num, title, which, saved, default) %}
     {% set current = saved or default %}
     <h4>{{ num }}. {{ title }}</h4>
     {% for b in note_blocks(current) %}
-      {% if b.type == 'heading' %}<p style="margin:10px 0 2px;font-weight:600;">{% for t, bold in b.segments %}{{ t }}{% endfor %}</p>
-      {% elif b.type == 'bullet' %}<ul style="margin:2px 0 2px 18px;padding:0;"><li>{% for t, bold in b.segments %}{% if bold %}<strong>{{ t }}</strong>{% else %}{{ t }}{% endif %}{% endfor %}</li></ul>
-      {% elif b.type == 'table' %}<table style="width:100%;margin:4px 0 8px;font-size:13px;">{% for row in b.rows %}{% set tag = 'th' if loop.first else 'td' %}<tr>{% for cell in row %}<{{ tag }}{% if cell.num %} style="text-align:right;"{% endif %}>{% for t, bold in cell.segments %}{% if bold %}<strong>{{ t }}</strong>{% else %}{{ t }}{% endif %}{% endfor %}</{{ tag }}>{% endfor %}</tr>{% endfor %}</table>
-      {% else %}<p style="margin:4px 0;">{% for t, bold in b.segments %}{% if bold %}<strong>{{ t }}</strong>{% else %}{{ t }}{% endif %}{% endfor %}</p>{% endif %}
+      {% if b.type == 'heading' %}<p style="margin:10px 0 2px;font-weight:600;">{{ segs(b.segments) }}</p>
+      {% elif b.type == 'bullet' %}<ul style="margin:2px 0 2px 18px;padding:0;"><li>{{ segs(b.segments) }}</li></ul>
+      {% elif b.type == 'table' %}<table style="width:100%;margin:4px 0 8px;font-size:13px;">{% for row in b.rows %}{% set tag = 'th' if loop.first else 'td' %}<tr>{% for cell in row %}<{{ tag }}{% if cell.num %} style="text-align:right;"{% endif %}>{{ segs(cell.segments) }}</{{ tag }}>{% endfor %}</tr>{% endfor %}</table>
+      {% else %}<p style="margin:4px 0;">{{ segs(b.segments) }}</p>{% endif %}
     {% endfor %}
     {% if '[' in current and ']' in current %}<p class="muted" style="font-size:12px;color:#b45309;">This note still has a [bracketed prompt] to complete or remove before the statements are issued.</p>{% endif %}
     <details style="margin:0 0 10px;">
@@ -903,6 +904,49 @@
     {% raw %}
 (function () {
   if (window.NoteEditor) return;
+
+  // ---- the saved text ("markup"): **bold**, ~~italic~~, ++underline++; "## heading", "- bullet", "| a | b |" table rows ----
+  function esc(t) { return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function markupToHtml(t) {
+    return esc(t || '')
+      .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+      .replace(/~~(.+?)~~/g, '<i>$1</i>')
+      .replace(/\+\+(.+?)\+\+/g, '<u>$1</u>');
+  }
+  function wrap(t, f) {
+    var m = t.match(/^(\s*)([\s\S]*?)(\s*)$/), s = m[2];
+    if (!s) return t;
+    if (f.u) s = '++' + s + '++';
+    if (f.i) s = '~~' + s + '~~';
+    if (f.b) s = '**' + s + '**';
+    return m[1] + s + m[3];
+  }
+  function tidy(s) { return s.replace(/\*\*\*\*/g, '').replace(/~~~~/g, '').replace(/\+\+\+\+/g, ''); }
+  // The text of an editable area as markup. blockMode: lines come from <div>/<br>; otherwise (a table cell) everything is one line.
+  function readMarkup(root, blockMode) {
+    var out = [], cur = '';
+    function walk(node, f) {
+      Array.prototype.forEach.call(node.childNodes, function (n) {
+        if (n.nodeType === 3) { cur += wrap(n.nodeValue.replace(/\u00a0/g, ' '), f); return; }
+        if (n.nodeType !== 1) return;
+        var tag = n.tagName.toLowerCase();
+        if (tag === 'br') { if (blockMode) { out.push(cur); cur = ''; } else cur += ' '; return; }
+        var st = n.style || {};
+        var g = {
+          b: f.b || tag === 'b' || tag === 'strong' || /bold|^[6-9]00$/.test(st.fontWeight || ''),
+          i: f.i || tag === 'i' || tag === 'em' || st.fontStyle === 'italic',
+          u: f.u || tag === 'u' || /underline/.test(st.textDecoration || '')
+        };
+        var isBlock = blockMode && (tag === 'div' || tag === 'p');
+        if (isBlock && cur !== '') { out.push(cur); cur = ''; }
+        walk(n, g);
+        if (isBlock && cur !== '') { out.push(cur); cur = ''; }
+      });
+    }
+    walk(root, {});
+    if (cur !== '') out.push(cur);
+    return tidy(out.filter(function (l) { return l.trim(); }).join(blockMode ? '\n' : ' ')).trim();
+  }
 
   function parse(text) {
     var blocks = [], buf = [], tbl = null;
@@ -977,6 +1021,7 @@
 
   function btn(label, title, fn, extra) {
     var b = el('button', { type: 'button', class: 'btn small secondary', title: title || '', style: 'padding:1px 7px;' + (extra || ''), text: label });
+    b.addEventListener('mousedown', function (ev) { ev.preventDefault(); });   // keep the selection in the text being edited
     b.addEventListener('click', function (ev) { ev.preventDefault(); fn(); });
     return b;
   }
@@ -987,6 +1032,8 @@
     var toggle = document.getElementById('note-toggle-' + which);
     if (!ta || !host) return;
     var blocks = parse(ta.value), plain = false, focusAt = null;
+    var rich = el('div', {});            // holds the toolbar and the blocks
+    host.appendChild(rich);
 
     function sync() { if (!plain) ta.value = serialize(blocks); }
 
@@ -1018,6 +1065,20 @@
       });
     }
 
+    function editable(html, blockMode, extra) {
+      var d = el('div', { contenteditable: 'true', style: extra || '' });
+      d.innerHTML = html;
+      return d;
+    }
+
+    function plainPaste(ev, onGrid) {
+      var cd = ev.clipboardData || window.clipboardData;
+      var text = cd ? cd.getData('text') : '';
+      ev.preventDefault();
+      if (onGrid && text && (text.indexOf('\t') >= 0 || /\r?\n./.test(text))) { onGrid(text); return; }
+      if (text) document.execCommand('insertText', false, text);
+    }
+
     function tableBlock(b, bi) {
       var cols = b.rows[0].length;
       var tbl = el('table', { style: 'border-collapse:collapse;font-size:13px;' });
@@ -1035,24 +1096,21 @@
       b.rows.forEach(function (row, r) {
         var tr = el('tr');
         row.forEach(function (val, c) {
-          var inp = el('input', { type: 'text', 'data-r': r, 'data-c': c, style: 'width:100%;min-width:90px;box-sizing:border-box;border:1px solid #cbd5e1;padding:4px 6px;margin:0;' + (r === 0 ? 'font-weight:700;background:#f1f5f9;' : '') });
-          inp.value = val;
-          inp.addEventListener('input', function () { b.rows[r][c] = inp.value; sync(); });
-          inp.addEventListener('keydown', function (ev) {
+          var cell = editable(markupToHtml(val), false,
+            'min-width:90px;box-sizing:border-box;border:1px solid #cbd5e1;padding:4px 6px;min-height:1.4em;background:#fff;' + (r === 0 ? 'font-weight:700;background:#f1f5f9;' : ''));
+          cell.setAttribute('data-r', r); cell.setAttribute('data-c', c);
+          cell.addEventListener('input', function () { b.rows[r][c] = readMarkup(cell, false); sync(); });
+          cell.addEventListener('keydown', function (ev) {
             if (ev.key === 'Enter') {
               ev.preventDefault();
-              if (r === b.rows.length - 1) { b.rows.push(row.map(function () { return ''; })); }
+              if (r === b.rows.length - 1) b.rows.push(row.map(function () { return ''; }));
               focusAt = { bi: bi, r: r + 1, c: c }; render();
             }
           });
-          inp.addEventListener('paste', function (ev) {
-            var cd = ev.clipboardData || window.clipboardData;
-            var text = cd ? cd.getData('text') : '';
-            if (text && (text.indexOf('\t') >= 0 || /\r?\n./.test(text))) {
-              ev.preventDefault(); pasteInto(b, r, c, text); focusAt = { bi: bi, r: r, c: c }; render();
-            }
+          cell.addEventListener('paste', function (ev) {
+            plainPaste(ev, function (text) { pasteInto(b, r, c, text); focusAt = { bi: bi, r: r, c: c }; render(); });
           });
-          tr.appendChild(el('td', { style: 'padding:0;' }, [inp]));
+          tr.appendChild(el('td', { style: 'padding:0;' }, [cell]));
         });
         tr.appendChild(el('td', { style: 'padding:0 0 0 4px;' }, b.rows.length > 1 ? [btn('\u00d7', 'Delete this row', function () { b.rows.splice(r, 1); render(); }, 'font-size:11px;padding:0 5px;')] : []));
         tbl.appendChild(tr);
@@ -1065,6 +1123,15 @@
         ])]);
     }
 
+    function textBlock(b) {
+      var html = (b.v || '').split('\n').filter(function (l) { return l.trim(); }).map(function (l) { return '<div>' + markupToHtml(l) + '</div>'; }).join('');
+      var d = editable(html || '<div><br></div>', true,
+        'min-height:3.2em;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:4px;padding:6px 8px;background:#fff;white-space:pre-wrap;');
+      d.addEventListener('input', function () { b.v = readMarkup(d, true); sync(); });
+      d.addEventListener('paste', function (ev) { plainPaste(ev, null); });
+      return d;
+    }
+
     function insertBar(at) {
       return el('div', { style: 'display:flex;gap:6px;align-items:center;margin:0 0 8px;font-size:11px;color:#64748b;' }, [
         el('span', { text: 'Add here:' }),
@@ -1073,9 +1140,21 @@
       ]);
     }
 
+    function toolbar() {
+      function fmt(cmd) { document.execCommand(cmd, false, null); }
+      return el('div', { style: 'display:flex;gap:4px;align-items:center;margin-bottom:8px;position:sticky;top:0;z-index:2;background:#f8fafc;padding:4px 6px;border:1px solid #e2e8f0;border-radius:6px;' }, [
+        btn('B', 'Bold (Ctrl+B)', function () { fmt('bold'); }, 'font-weight:700;min-width:28px;'),
+        btn('I', 'Italic (Ctrl+I)', function () { fmt('italic'); }, 'font-style:italic;min-width:28px;'),
+        btn('U', 'Underline (Ctrl+U)', function () { fmt('underline'); }, 'text-decoration:underline;min-width:28px;'),
+        el('span', { class: 'muted', style: 'font-size:11px;margin-left:6px;', text: 'Select text in a paragraph or table cell, then click B, I or U.' })
+      ]);
+    }
+
     function render() {
       sync();
-      host.innerHTML = '';
+      rich.innerHTML = '';
+      rich.appendChild(toolbar());
+      rich.appendChild(insertBar(0));
       blocks.forEach(function (b, i) {
         var bar = el('div', { style: 'display:flex;gap:4px;align-items:center;margin-bottom:3px;' }, [
           el('span', { class: 'muted', style: 'font-size:11px;min-width:42px;', text: b.t === 'table' ? 'Table' : 'Text' }),
@@ -1083,29 +1162,13 @@
           btn('\u2193', 'Move down', function () { move(i, 1); }, 'font-size:11px;'),
           btn('Delete', 'Delete this block', function () { blocks.splice(i, 1); render(); }, 'font-size:11px;')
         ]);
-        var body;
-        if (b.t === 'table') body = tableBlock(b, i);
-        else {
-          body = el('textarea', { style: 'width:100%;box-sizing:border-box;', rows: Math.max(2, Math.min(14, b.v.split('\n').length + 1)) });
-          body.value = b.v;
-          body.addEventListener('input', function () { b.v = body.value; sync(); });
-        }
-        host.appendChild(el('div', { style: 'border:1px solid #e2e8f0;border-radius:6px;padding:6px;margin-bottom:6px;background:#fff;' }, [bar, body]));
-        host.appendChild(insertBar(i + 1));         // after every block - i.e. after each sub-section, and after each table
+        var body = b.t === 'table' ? tableBlock(b, i) : textBlock(b);
+        rich.appendChild(el('div', { 'data-block': i, style: 'border:1px solid #e2e8f0;border-radius:6px;padding:6px;margin-bottom:6px;background:#fff;' }, [bar, body]));
+        rich.appendChild(insertBar(i + 1));         // after every block - i.e. after each sub-section, and after each table
       });
-      var cols = el('input', { type: 'number', value: '3', min: '1', max: '10', style: 'width:54px;' });
-      var rows = el('input', { type: 'number', value: '3', min: '1', max: '40', style: 'width:54px;' });
-      host.appendChild(el('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;' }, [
-        btn('+ Text', 'Add a paragraph block', function () { blocks.push({ t: 'text', v: '' }); render(); }),
-        btn('+ Table', 'Add a table', function () {
-          blocks.push(newTable(Math.max(1, Math.min(10, parseInt(cols.value, 10) || 3)), Math.max(1, Math.min(40, parseInt(rows.value, 10) || 3))));
-          focusAt = { bi: blocks.length - 1, r: 1, c: 0 }; render();
-        }),
-        cols, document.createTextNode(' columns'), rows, document.createTextNode(' rows')
-      ]));
       if (focusAt) {
-        var tb = host.children[focusAt.bi * 2];
-        var f = tb && tb.querySelector('input[data-r="' + focusAt.r + '"][data-c="' + focusAt.c + '"]');
+        var tb = rich.querySelector('[data-block="' + focusAt.bi + '"]');
+        var f = tb && tb.querySelector('[data-r="' + focusAt.r + '"][data-c="' + focusAt.c + '"]');
         if (f) f.focus();
         focusAt = null;
       }
@@ -1115,7 +1178,7 @@
       plain = plainMode;
       if (plain) {
         ta.style.display = ''; host.style.display = 'none';
-        toggle.textContent = 'Back to the table editor';
+        toggle.textContent = 'Back to the editor';
       } else {
         blocks = parse(ta.value); ta.style.display = 'none'; host.style.display = '';
         toggle.textContent = 'Edit as plain text'; render();
@@ -1131,7 +1194,7 @@
     show(false);
   }
 
-  window.NoteEditor = { init: init, parse: parse, serialize: serialize, tsv: tsv };
+  window.NoteEditor = { init: init, parse: parse, serialize: serialize, tsv: tsv, readMarkup: readMarkup, markupToHtml: markupToHtml };
   function boot() { Array.prototype.forEach.call(document.querySelectorAll('[data-note-editor]'), function (h) { init(h.getAttribute('data-note-editor')); }); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

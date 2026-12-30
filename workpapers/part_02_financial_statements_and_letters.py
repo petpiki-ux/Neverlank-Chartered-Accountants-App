@@ -15,16 +15,18 @@ def _note_text_to_doc(doc, text):
     from docx.shared import Pt
 
     def runs(par, segments):
-        for t, bold in segments:
+        for t, bold, italic, underline in segments:
             r = par.add_run(t)
             r.bold = bool(bold)
+            r.italic = bool(italic)
+            r.underline = bool(underline)
 
     for b in rpn.parse_blocks(text):
         if b["type"] == "heading":
             p = doc.add_paragraph()
             p.paragraph_format.space_before = Pt(8)
             p.paragraph_format.keep_with_next = True
-            runs(p, [(t, True) for t, _ in b["segments"]])
+            runs(p, [(t, True, i_, u_) for t, _, i_, u_ in b["segments"]])
         elif b["type"] == "bullet":
             try:
                 p = doc.add_paragraph(style="List Bullet")
@@ -41,7 +43,7 @@ def _note_text_to_doc(doc, text):
                     cell = cells[ci]
                     segs = r[ci]["segments"] if ci < len(r) else []
                     par = cell.paragraphs[0]
-                    runs(par, [(t, True if ri == 0 else bold) for t, bold in segs])
+                    runs(par, [(t, True if ri == 0 else bold, i_, u_) for t, bold, i_, u_ in segs])
             _style_table(table)
             num_cols = [ci for ci in range(ncols) if any(ci < len(r) and r[ci]["num"] for r in rows[1:])]
             first_num = min(num_cols) if num_cols else ncols
