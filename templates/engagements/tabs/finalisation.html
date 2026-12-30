@@ -907,11 +907,18 @@
   function parse(text) {
     var blocks = [], buf = [], tbl = null;
     function flush() {
-      if (buf.length) {
-        var t = buf.join('\n').replace(/^\n+|\n+$/g, '');
+      if (!buf.length) return;
+      var segs = [], cur = [];
+      buf.forEach(function (l) {                      // every "## heading" starts a block of its own, so a table can follow each sub-section
+        if (/^##\s/.test(l.trim()) && cur.some(function (x) { return x.trim(); })) { segs.push(cur); cur = []; }
+        cur.push(l);
+      });
+      segs.push(cur);
+      segs.forEach(function (seg) {
+        var t = seg.join('\n').replace(/^\n+|\n+$/g, '');
         if (t.trim()) blocks.push({ t: 'text', v: t });
-        buf = [];
-      }
+      });
+      buf = [];
     }
     (text || '').split(/\r?\n/).forEach(function (line) {
       var s = line.trim();
@@ -1058,6 +1065,14 @@
         ])]);
     }
 
+    function insertBar(at) {
+      return el('div', { style: 'display:flex;gap:6px;align-items:center;margin:0 0 8px;font-size:11px;color:#64748b;' }, [
+        el('span', { text: 'Add here:' }),
+        btn('+ Table', 'Put a table here', function () { blocks.splice(at, 0, newTable(3, 2)); focusAt = { bi: at, r: 1, c: 0 }; render(); }, 'font-size:11px;padding:0 7px;'),
+        btn('+ Text', 'Put a paragraph here', function () { blocks.splice(at, 0, { t: 'text', v: '' }); render(); }, 'font-size:11px;padding:0 7px;')
+      ]);
+    }
+
     function render() {
       sync();
       host.innerHTML = '';
@@ -1075,7 +1090,8 @@
           body.value = b.v;
           body.addEventListener('input', function () { b.v = body.value; sync(); });
         }
-        host.appendChild(el('div', { style: 'border:1px solid #e2e8f0;border-radius:6px;padding:6px;margin-bottom:8px;background:#fff;' }, [bar, body]));
+        host.appendChild(el('div', { style: 'border:1px solid #e2e8f0;border-radius:6px;padding:6px;margin-bottom:6px;background:#fff;' }, [bar, body]));
+        host.appendChild(insertBar(i + 1));         // after every block - i.e. after each sub-section, and after each table
       });
       var cols = el('input', { type: 'number', value: '3', min: '1', max: '10', style: 'width:54px;' });
       var rows = el('input', { type: 'number', value: '3', min: '1', max: '40', style: 'width:54px;' });
@@ -1088,7 +1104,7 @@
         cols, document.createTextNode(' columns'), rows, document.createTextNode(' rows')
       ]));
       if (focusAt) {
-        var tb = host.children[focusAt.bi];
+        var tb = host.children[focusAt.bi * 2];
         var f = tb && tb.querySelector('input[data-r="' + focusAt.r + '"][data-c="' + focusAt.c + '"]');
         if (f) f.focus();
         focusAt = null;
