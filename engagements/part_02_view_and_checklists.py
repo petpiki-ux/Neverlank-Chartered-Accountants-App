@@ -2,6 +2,19 @@
 
 See __init__.py: all parts share one set of names, exactly as the single file engagements.py did."""
 
+def _closing_note_defaults(engagement, statements):
+    """The standard wording of the three closing notes; the related party note is laid out from the client's directors, shareholders,
+    shareholder loans and the trial balance (related_party_note.py)."""
+    out = dict(fin.DEFAULT_CLOSING_NOTE_TEXT)
+    if statements:
+        try:
+            import related_party_note
+            out["related_party"] = related_party_note.build_default(engagement, statements)
+        except Exception:
+            __import__("logging").getLogger(__name__).exception("related party note default failed")
+    return out
+
+
 @engagements_bp.route("/<int:engagement_id>")
 @login_required
 def view_engagement(engagement_id):
@@ -189,7 +202,7 @@ def view_engagement(engagement_id):
     # first time its own Save action is posted (same pattern as the
     # Financial Statements closing notes' own defaults).
     directors_statement = DirectorsStatement.query.filter_by(engagement_id=engagement_id).first()
-    suggested_directors = ClientKeyPerson.with_role(engagement.client_id, "Director", status="Confirmed").order_by(ClientKeyPerson.id).all()
+    suggested_directors = ClientKeyPerson.query.filter_by(client_id=engagement.client_id, role="Director", status="Confirmed").order_by(ClientKeyPerson.id).all()
     audit_opinion = AuditOpinion.query.filter_by(engagement_id=engagement_id).first()
     default_opinion_paragraphs = fin.default_audit_opinion_paragraphs(
         (audit_opinion.report_basis if audit_opinion else ("audit" if engagement.type == "Audit" else "review")),
@@ -636,7 +649,8 @@ def view_engagement(engagement_id):
         general_information_note=fin.general_information_note(engagement.client, engagement),
         default_basis_of_preparation=fin.default_basis_of_preparation(engagement.reporting_framework, (statements or {}).get("asset_models"), engagement.period_start, engagement.period_end),
         asset_model_choices=(("", "Work it out from the journals"), ("cost", "Cost model"), ("revaluation", "Revaluation model")),
-        default_closing_notes=fin.DEFAULT_CLOSING_NOTE_TEXT,
+        default_closing_notes=_closing_note_defaults(engagement, statements),
+        note_blocks=__import__("related_party_note").parse_blocks,
         cash_flow_methods=CASH_FLOW_METHODS,
         cash_flow_method_labels=CASH_FLOW_METHOD_LABELS,
         pie_criteria=PIE_CRITERIA,

@@ -861,13 +861,20 @@
     {% macro closing_note_block(num, title, which, saved, default) %}
     {% set current = saved or default %}
     <h4>{{ num }}. {{ title }}</h4>
-    <p style="white-space:pre-line;">{{ current }}</p>
+    {% for b in note_blocks(current) %}
+      {% if b.type == 'heading' %}<p style="margin:10px 0 2px;font-weight:600;">{% for t, bold in b.segments %}{{ t }}{% endfor %}</p>
+      {% elif b.type == 'bullet' %}<ul style="margin:2px 0 2px 18px;padding:0;"><li>{% for t, bold in b.segments %}{% if bold %}<strong>{{ t }}</strong>{% else %}{{ t }}{% endif %}{% endfor %}</li></ul>
+      {% elif b.type == 'table' %}<table style="width:100%;margin:4px 0 8px;font-size:13px;">{% for row in b.rows %}{% set tag = 'th' if loop.first else 'td' %}<tr>{% for cell in row %}<{{ tag }}{% if cell.num %} style="text-align:right;"{% endif %}>{% for t, bold in cell.segments %}{% if bold %}<strong>{{ t }}</strong>{% else %}{{ t }}{% endif %}{% endfor %}</{{ tag }}>{% endfor %}</tr>{% endfor %}</table>
+      {% else %}<p style="margin:4px 0;">{% for t, bold in b.segments %}{% if bold %}<strong>{{ t }}</strong>{% else %}{{ t }}{% endif %}{% endfor %}</p>{% endif %}
+    {% endfor %}
     {% if '[' in current and ']' in current %}<p class="muted" style="font-size:12px;color:#b45309;">This note still has a [bracketed prompt] to complete or remove before the statements are issued.</p>{% endif %}
     <details style="margin:0 0 10px;">
       <summary style="cursor:pointer;font-size:13px;">Edit this note</summary>
       <form method="post" action="{{ url_for('engagements.save_closing_note', engagement_id=engagement.id) }}" style="margin-top:6px;">
         <input type="hidden" name="which" value="{{ which }}">
-        <textarea name="text" rows="5" style="width:100%;">{{ current }}</textarea>
+        <textarea name="text" rows="{{ 16 if which == 'related_party' else 5 }}" style="width:100%;">{{ current }}</textarea>
+        {% if not saved %}<input type="hidden" name="was_default" value="1"><input type="hidden" name="orig" value="{{ current }}">{% endif %}
+        {% if which == 'related_party' %}<p class="muted" style="font-size:12px;">Layout: <code>## Heading</code>, <code>- bullet</code>, table rows as <code>| a | b | c |</code>, <code>**bold**</code>.</p>{% endif %}
         <button type="submit" class="btn small gold">Save note</button>
         {% if saved %}<button type="submit" name="reset" value="1" class="btn small secondary" formnovalidate onclick="return confirm('Go back to the standard wording for this note?');">Standard wording</button>{% endif %}
       </form>

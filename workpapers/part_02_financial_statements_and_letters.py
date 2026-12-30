@@ -8,6 +8,54 @@ def _strip_account_number(name):
     return fin.note_item_label(name)
 
 
+def _note_text_to_doc(doc, text):
+    """A closing note's text in the Word pack: plain lines become paragraphs; the markup of related_party_note (## sub-heading, - bullet,
+    | table |, **bold**) becomes sub-headings, bullets and tables."""
+    import related_party_note as rpn
+    from docx.shared import Pt
+
+    def runs(par, segments):
+        for t, bold in segments:
+            r = par.add_run(t)
+            r.bold = bool(bold)
+
+    for b in rpn.parse_blocks(text):
+        if b["type"] == "heading":
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(8)
+            p.paragraph_format.keep_with_next = True
+            runs(p, [(t, True) for t, _ in b["segments"]])
+        elif b["type"] == "bullet":
+            try:
+                p = doc.add_paragraph(style="List Bullet")
+            except KeyError:
+                p = doc.add_paragraph()
+            runs(p, b["segments"])
+        elif b["type"] == "table":
+            rows = b["rows"]
+            ncols = max(len(r) for r in rows)
+            table = doc.add_table(rows=0, cols=ncols)
+            for ri, r in enumerate(rows):
+                cells = table.add_row().cells
+                for ci in range(ncols):
+                    cell = cells[ci]
+                    segs = r[ci]["segments"] if ci < len(r) else []
+                    par = cell.paragraphs[0]
+                    runs(par, [(t, True if ri == 0 else bold) for t, bold in segs])
+            _style_table(table)
+            num_cols = [ci for ci in range(ncols) if any(ci < len(r) and r[ci]["num"] for r in rows[1:])]
+            first_num = min(num_cols) if num_cols else ncols
+            text_cols = max(first_num, 1)
+            num_n = ncols - text_cols
+            fractions = [ (0.62 if num_n else 1.0) / text_cols ] * text_cols + ([0.38 / num_n] * num_n if num_n else [])
+            _col_widths(doc, table, fractions)
+            if num_n:
+                _right_align(table, first_col=first_num)
+            doc.add_paragraph()
+        else:
+            runs(doc.add_paragraph(), b["segments"])
+
+
 def build_financial_statements_docx(engagement, statements, financial_statements, directors_statement=None, audit_opinion=None, client_key_people=None):
     show_opinion = engagement.type in ("Audit", "Assurance")
 
@@ -359,14 +407,19 @@ def build_financial_statements_docx(engagement, statements, financial_statements
             _extra_note_tables(doc, note)
 
         next_num = (statements["notes"][-1]["number"] + 1) if statements["notes"] else 4
+        try:
+            import related_party_note as _rpn
+            related_party_default = _rpn.build_default(engagement, statements)
+        except Exception:
+            related_party_default = fin.DEFAULT_CLOSING_NOTE_TEXT["related_party"]
         closing_notes = [
-            (next_num, "Related party transactions", financial_statements.related_party_note if financial_statements else None, fin.DEFAULT_CLOSING_NOTE_TEXT["related_party"]),
+            (next_num, "Related party transactions", financial_statements.related_party_note if financial_statements else None, related_party_default),
             (next_num + 1, "Contingencies and commitments", financial_statements.commitments_note if financial_statements else None, fin.DEFAULT_CLOSING_NOTE_TEXT["commitments"]),
             (next_num + 2, "Events after the reporting period", financial_statements.subsequent_events_note if financial_statements else None, fin.DEFAULT_CLOSING_NOTE_TEXT["subsequent_events"]),
         ]
         for number, title, saved_text, default_text in closing_notes:
             _add_heading(doc, f"{number}. {title}", level=2)
-            doc.add_paragraph(saved_text or default_text)
+            _note_text_to_doc(doc, saved_text or default_text)
 
         if financial_statements and financial_statements.notes_to_financial_statements:
             _add_heading(doc, "Other matters", level=2)

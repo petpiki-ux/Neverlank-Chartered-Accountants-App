@@ -748,6 +748,8 @@ def save_closing_note(engagement_id):
     text = "" if reset else request.form.get("text", "").strip()
     if text == " ".join(fin.DEFAULT_CLOSING_NOTE_TEXT[request.form["which"]].split()):
         text = ""
+    if request.form.get("was_default") == "1" and text.split() == request.form.get("orig", "").split():
+        text = ""   # an untouched suggested note (e.g. the laid-out related party note) stays live: its figures keep following the trial balance
     setattr(fs, field, text)
     fs.completed_by_id = current_user.id
     fs.completed_at = datetime.utcnow()
