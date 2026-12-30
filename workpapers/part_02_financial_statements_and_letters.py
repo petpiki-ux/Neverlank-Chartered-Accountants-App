@@ -398,6 +398,7 @@ def build_financial_statements_docx(engagement, statements, financial_statements
     else:
         doc.add_paragraph("Not yet prepared/signed off within the app.")
 
+    brand.apply_statement_typography(doc)   # Georgia 15 headings, serif 11 body (see brand_docs.FS_BODY_FONT)
     return _finish(doc)
 
 

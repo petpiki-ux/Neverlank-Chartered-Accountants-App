@@ -451,6 +451,60 @@ def setup_document(doc, margins_in=0.9, base_size=10.5):
 
 
 
+# ------------------------------------------------------------------ financial statements typography
+# The financial statements pack uses a serif body (11 pt) and Georgia headings (15 pt) throughout. Change the three
+# constants to restyle every pack at once; nothing else in the app uses them.
+FS_BODY_FONT = "Times New Roman"
+FS_BODY_SIZE = 11
+FS_HEADING_SIZE = 15
+_FS_SMALL_SIZES = {9.0, 9.5, 10.0, 10.5}   # body-sized text set explicitly elsewhere (table cells, notes) - brought up to the body size
+
+
+def _set_font_names(rfonts, face):
+    for attr in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
+        rfonts.set(qn(attr), face)
+    for attr in ("w:asciiTheme", "w:hAnsiTheme", "w:eastAsiaTheme", "w:cstheme"):
+        if rfonts.get(qn(attr)) is not None:
+            del rfonts.attrib[qn(attr)]
+
+
+def apply_statement_typography(doc):
+    """Georgia 15 headings and a serif 11 pt body for the financial statements pack. Sets the Normal and Heading styles, then
+    moves text that was given the standard sans-serif body font or a small body size explicitly (table cells, notes, client
+    details) onto the same serif 11 pt. Letterhead/cover sizes, the footer and any other fonts are left as they are."""
+    normal = doc.styles["Normal"]
+    normal.font.name = FS_BODY_FONT
+    normal.font.size = Pt(FS_BODY_SIZE)
+    normal.element.rPr.rFonts.set(qn("w:eastAsia"), FS_BODY_FONT)
+    for name in ("Heading 1", "Heading 2", "Heading 3"):
+        try:
+            st = doc.styles[name]
+        except KeyError:
+            continue
+        st.font.name = HEAD_FONT
+        st.font.size = Pt(FS_HEADING_SIZE)
+        rpr = st.element.get_or_add_rPr()
+        rfonts = rpr.find(qn("w:rFonts"))
+        if rfonts is None:
+            rfonts = OxmlElement("w:rFonts")
+            rpr.append(rfonts)
+        _set_font_names(rfonts, HEAD_FONT)
+    half_points = {int(v * 2) for v in _FS_SMALL_SIZES}
+    for r in doc.element.body.iter(qn("w:r")):
+        rpr = r.find(qn("w:rPr"))
+        if rpr is None:
+            continue
+        rfonts = rpr.find(qn("w:rFonts"))
+        if rfonts is not None and rfonts.get(qn("w:ascii")) == BODY_FONT:
+            _set_font_names(rfonts, FS_BODY_FONT)
+        sz = rpr.find(qn("w:sz"))
+        if sz is not None and sz.get(qn("w:val")) and int(sz.get(qn("w:val"))) in half_points:
+            sz.set(qn("w:val"), str(int(FS_BODY_SIZE * 2)))
+            szcs = rpr.find(qn("w:szCs"))
+            if szcs is not None:
+                szcs.set(qn("w:val"), str(int(FS_BODY_SIZE * 2)))
+
+
 def statement_page_header(section, lines, rule_colour="2E75B6", size=13):
     """A plain running page header for one section of a document: the given lines (entity name, statement title, period) one under the other
     in the body font, with a thin coloured rule under the last. Unlinks the section's header from the previous section so only this
