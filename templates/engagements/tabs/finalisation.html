@@ -884,9 +884,32 @@
       <summary style="cursor:pointer;font-size:13px;">Edit this note</summary>
       <form method="post" action="{{ url_for('engagements.save_closing_note', engagement_id=engagement.id) }}" style="margin-top:6px;">
         <input type="hidden" name="which" value="{{ which }}">
-        <textarea name="text" rows="{{ 16 if which == 'related_party' else 5 }}" style="width:100%;">{{ current }}</textarea>
+        <textarea id="note-text-{{ which }}" name="text" rows="{{ 16 if which == 'related_party' else 5 }}" style="width:100%;">{{ current }}</textarea>
+        <div style="display:flex;gap:6px;align-items:center;margin:4px 0 6px;font-size:12px;">
+          <span class="muted">Table:</span>
+          <input type="number" id="note-cols-{{ which }}" value="3" min="1" max="8" style="width:56px;"> columns
+          <input type="number" id="note-rows-{{ which }}" value="3" min="1" max="30" style="width:56px;"> rows
+          <button type="button" class="btn small secondary" onclick="insertNoteTable('{{ which }}')">Insert table</button>
+          <span class="muted">(type in the cells; the first line is the header)</span>
+        </div>
+        <script>
+          window.insertNoteTable = window.insertNoteTable || function (which) {
+            var ta = document.getElementById('note-text-' + which);
+            var cols = Math.max(1, Math.min(8, parseInt(document.getElementById('note-cols-' + which).value, 10) || 3));
+            var rows = Math.max(1, Math.min(30, parseInt(document.getElementById('note-rows-' + which).value, 10) || 3));
+            var head = '|'; for (var c = 1; c <= cols; c++) head += ' Column ' + c + ' |';
+            var blank = '|'; for (var c2 = 0; c2 < cols; c2++) blank += '  |';
+            var lines = [head]; for (var r = 0; r < rows; r++) lines.push(blank);
+            var pos = ta.selectionStart || 0, text = ta.value;
+            var before = text.slice(0, pos), after = text.slice(pos);
+            if (before && !/\n$/.test(before)) before += '\n';
+            if (after && !/^\n/.test(after)) after = '\n' + after;
+            ta.value = before + lines.join('\n') + after;
+            ta.focus();
+          };
+        </script>
         {% if not saved %}<input type="hidden" name="was_default" value="1"><input type="hidden" name="orig" value="{{ current }}">{% endif %}
-        {% if which == 'related_party' %}<p class="muted" style="font-size:12px;">Layout: <code>## Heading</code>, <code>- bullet</code>, table rows as <code>| a | b | c |</code>, <code>**bold**</code>.</p>{% endif %}
+        {% if which == 'related_party' %}<p class="muted" style="font-size:12px;">Layout: <code>## Heading</code>, <code>- bullet</code>, table rows as <code>| a | b | c |</code>, <code>**bold**</code>. Use Insert table above for a blank table.</p>{% endif %}
         <button type="submit" class="btn small gold">Save note</button>
         {% if saved %}<button type="submit" name="reset" value="1" class="btn small secondary" formnovalidate onclick="return confirm('Go back to the standard wording for this note?');">Standard wording</button>{% endif %}
       </form>
