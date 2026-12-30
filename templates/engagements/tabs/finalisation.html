@@ -856,12 +856,25 @@
     {% endfor %}
 
     {% set next_num = (statements.notes[-1].number + 1) if statements.notes else 4 %}
-    <h4>{{ next_num }}. Related party transactions</h4>
-    <p>{{ (financial_statements.related_party_note if financial_statements else '') or default_closing_notes.related_party }}</p>
-    <h4>{{ next_num + 1 }}. Contingencies and commitments</h4>
-    <p>{{ (financial_statements.commitments_note if financial_statements else '') or default_closing_notes.commitments }}</p>
-    <h4>{{ next_num + 2 }}. Events after the reporting period</h4>
-    <p>{{ (financial_statements.subsequent_events_note if financial_statements else '') or default_closing_notes.subsequent_events }}</p>
+    <div id="closing-notes"></div>
+    {% macro closing_note_block(num, title, which, saved, default) %}
+    {% set current = saved or default %}
+    <h4>{{ num }}. {{ title }}</h4>
+    <p style="white-space:pre-line;">{{ current }}</p>
+    {% if '[' in current and ']' in current %}<p class="muted" style="font-size:12px;color:#b45309;">This note still has a [bracketed prompt] to complete or remove before the statements are issued.</p>{% endif %}
+    <details style="margin:0 0 10px;">
+      <summary style="cursor:pointer;font-size:13px;">Edit this note</summary>
+      <form method="post" action="{{ url_for('engagements.save_closing_note', engagement_id=engagement.id) }}" style="margin-top:6px;">
+        <input type="hidden" name="which" value="{{ which }}">
+        <textarea name="text" rows="5" style="width:100%;">{{ current }}</textarea>
+        <button type="submit" class="btn small gold">Save note</button>
+        {% if saved %}<button type="submit" name="reset" value="1" class="btn small secondary" formnovalidate onclick="return confirm('Go back to the standard wording for this note?');">Standard wording</button>{% endif %}
+      </form>
+    </details>
+    {% endmacro %}
+    {{ closing_note_block(next_num, 'Related party transactions', 'related_party', financial_statements.related_party_note if financial_statements else '', default_closing_notes.related_party) }}
+    {{ closing_note_block(next_num + 1, 'Contingencies and commitments', 'commitments', financial_statements.commitments_note if financial_statements else '', default_closing_notes.commitments) }}
+    {{ closing_note_block(next_num + 2, 'Events after the reporting period', 'subsequent_events', financial_statements.subsequent_events_note if financial_statements else '', default_closing_notes.subsequent_events) }}
   </div>
   {% endif %}
 

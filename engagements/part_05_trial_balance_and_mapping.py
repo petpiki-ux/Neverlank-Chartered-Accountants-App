@@ -724,6 +724,42 @@ def save_financial_statements_notes(engagement_id):
     return redirect(url_for("engagements.view_engagement", engagement_id=engagement_id, tab="finalisation"))
 
 
+CLOSING_NOTE_FIELDS = {"related_party": "related_party_note", "commitments": "commitments_note", "subsequent_events": "subsequent_events_note"}
+
+
+@engagements_bp.route("/<int:engagement_id>/financial-statements/closing-note", methods=["POST"])
+@login_required
+def save_closing_note(engagement_id):
+    """Edit ONE of the three closing notes (related parties, contingencies and
+    commitments, events after the reporting period) straight from the notes
+    preview on the Finalisation tab. Changes only that note - the rest of the
+    financial statements form is left as it is. Empty text, or the Standard
+    wording button, goes back to the standard wording."""
+    engagement = Engagement.query.get_or_404(engagement_id)
+    _ensure_engagement_access(engagement)
+    field = CLOSING_NOTE_FIELDS.get(request.form.get("which", ""))
+    if not field:
+        abort(400)
+    fs = FinancialStatements.query.filter_by(engagement_id=engagement_id).first()
+    if not fs:
+        fs = FinancialStatements(engagement_id=engagement_id)
+        db.session.add(fs)
+    reset = request.form.get("reset") == "1"
+    text = "" if reset else request.form.get("text", "").strip()
+    if text == " ".join(fin.DEFAULT_CLOSING_NOTE_TEXT[request.form["which"]].split()):
+        text = ""
+    setattr(fs, field, text)
+    fs.completed_by_id = current_user.id
+    fs.completed_at = datetime.utcnow()
+    fs.reviewed_by_id = None
+    fs.reviewed_at = None
+    fs.partner_signed_by_id = None
+    fs.partner_signed_at = None
+    db.session.commit()
+    flash("Note restored to the standard wording." if (reset or not text) else "Note saved.", "success")
+    return redirect(url_for("engagements.view_engagement", engagement_id=engagement_id, tab="finalisation") + "#closing-notes")
+
+
 @engagements_bp.route("/financial-statements/<int:fs_id>/review", methods=["POST"])
 @login_required
 def review_financial_statements(fs_id):
