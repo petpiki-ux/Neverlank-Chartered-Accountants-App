@@ -711,6 +711,8 @@ def save_financial_statements_notes(engagement_id):
     # The three standard closing notes (see financials.DEFAULT_CLOSING_NOTE_TEXT
     # for what the Finalisation tab shows before any of these have been saved).
     fs.related_party_note = request.form.get("related_party_note", "").strip()
+    if "going_concern_note" in request.form:    # edited from the note's own box on the Finalisation tab; this form does not carry it
+        fs.going_concern_note = request.form.get("going_concern_note", "").strip()
     fs.commitments_note = request.form.get("commitments_note", "").strip()
     fs.subsequent_events_note = request.form.get("subsequent_events_note", "").strip()
     fs.completed_by_id = current_user.id
@@ -724,7 +726,7 @@ def save_financial_statements_notes(engagement_id):
     return redirect(url_for("engagements.view_engagement", engagement_id=engagement_id, tab="finalisation"))
 
 
-CLOSING_NOTE_FIELDS = {"related_party": "related_party_note", "commitments": "commitments_note", "subsequent_events": "subsequent_events_note"}
+CLOSING_NOTE_FIELDS = {"going_concern": "going_concern_note", "related_party": "related_party_note", "commitments": "commitments_note", "subsequent_events": "subsequent_events_note"}
 
 
 @engagements_bp.route("/<int:engagement_id>/financial-statements/closing-note", methods=["POST"])

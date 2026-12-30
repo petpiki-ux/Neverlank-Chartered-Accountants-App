@@ -491,6 +491,12 @@ DEFAULT_BASIS_OF_PREPARATION_TAIL = (
 # elsewhere in this app. Not stored until the preparer saves the form, so
 # nothing is written to the database just by viewing the tab.
 DEFAULT_CLOSING_NOTE_TEXT = {
+    "going_concern": (
+        "The financial statements have been prepared on a going concern basis, which assumes that the Company will continue in operation for "
+        "the foreseeable future and be able to realise its assets and discharge its liabilities in the normal course of business. "
+        "[Describe the directors' assessment of the Company's ability to continue as a going concern for at least 12 months from the reporting "
+        "date, or delete this prompt.]"
+    ),
     "related_party": (
         "No related party transactions requiring disclosure were identified during the year, other "
         "than [describe any key management personnel compensation, and any balances or transactions "

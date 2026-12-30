@@ -12,6 +12,11 @@ def _closing_note_defaults(engagement, statements):
             out["related_party"] = related_party_note.build_default(engagement, statements)
         except Exception:
             __import__("logging").getLogger(__name__).exception("related party note default failed")
+        try:
+            import going_concern_note
+            out["going_concern"] = going_concern_note.build_default(engagement, statements)
+        except Exception:
+            __import__("logging").getLogger(__name__).exception("going concern note default failed")
     return out
 
 

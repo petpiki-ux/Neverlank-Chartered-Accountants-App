@@ -28,6 +28,7 @@ class FinancialStatements(db.Model):
     # text, seeded with a sensible placeholder default the first time the
     # Finalisation tab is opened (see engagements._default_closing_note_text).
     related_party_note = db.Column(db.Text)
+    going_concern_note = db.Column(db.Text)
     commitments_note = db.Column(db.Text)
     subsequent_events_note = db.Column(db.Text)
 
