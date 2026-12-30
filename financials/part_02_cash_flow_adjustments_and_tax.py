@@ -511,7 +511,7 @@ DEFAULT_CLOSING_NOTE_TEXT = {
 
 def general_information_note(client, engagement):
     """Note 1 (General information) - composed from data already on file
-    (the client's name, industry and this engagement's period end) rather
+    (the client's name, activities and this engagement's period end) rather
     than typed in fresh each time. The entity's jurisdiction of
     incorporation is left as a bracketed placeholder for the preparer to
     fill in until it is recorded on the client page (Client > Jurisdiction of incorporation)."""
@@ -521,10 +521,7 @@ def general_information_note(client, engagement):
         sentences.append(f"{activities}.")
     elif client.industry:
         sentences.append(f"The entity's principal activity is {client.industry.lower()}.")
-    bankers = bankers_list(client)
-    if bankers:
-        sentences.append("The entity's main banker is " + bankers[0] + "." if len(bankers) == 1 else
-                         "The entity's main bankers are " + ", ".join(bankers[:-1]) + " and " + bankers[-1] + ".")
+    # The main bankers (and their addresses) are not named in note 1 - they stay on the Client Details page of the pack.
     if engagement.period_end:
         sentences.append(f"These financial statements are for the {period_phrase(getattr(engagement, 'period_start', None), engagement.period_end)}.")
     return " ".join(sentences)

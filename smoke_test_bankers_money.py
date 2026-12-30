@@ -40,7 +40,7 @@ with app.app_context():
     import datetime as dtm
     e = Engagement(client_id=cl.id, title="x", type="Audit", partner_id=aid, period_end=dtm.date(2025, 12, 31), reporting_framework="ifrs_for_smes"); db.session.add(e); db.session.commit()
     note = fin.general_information_note(cl, e)
-    check("A Bank" in note and "C Bank" in note, "note 1 names the bankers")
+    check("A Bank" not in note and "bankers" not in note.lower(), "note 1 does not name the bankers")
 
     # share particulars and loan terms from the client form
     r = c.post(f"/clients/{cl.id}/edit", data={"name": "Bankers Test Ltd", "bankers": "FBC Bank", "reporting_currency": "zwg", "share_class": "Ordinary",
