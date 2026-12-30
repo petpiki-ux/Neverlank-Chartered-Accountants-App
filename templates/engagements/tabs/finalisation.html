@@ -885,31 +885,10 @@
       <form method="post" action="{{ url_for('engagements.save_closing_note', engagement_id=engagement.id) }}" style="margin-top:6px;">
         <input type="hidden" name="which" value="{{ which }}">
         <textarea id="note-text-{{ which }}" name="text" rows="{{ 16 if which == 'related_party' else 5 }}" style="width:100%;">{{ current }}</textarea>
-        <div style="display:flex;gap:6px;align-items:center;margin:4px 0 6px;font-size:12px;">
-          <span class="muted">Table:</span>
-          <input type="number" id="note-cols-{{ which }}" value="3" min="1" max="8" style="width:56px;"> columns
-          <input type="number" id="note-rows-{{ which }}" value="3" min="1" max="30" style="width:56px;"> rows
-          <button type="button" class="btn small secondary" onclick="insertNoteTable('{{ which }}')">Insert table</button>
-          <span class="muted">(type in the cells; the first line is the header)</span>
-        </div>
-        <script>
-          window.insertNoteTable = window.insertNoteTable || function (which) {
-            var ta = document.getElementById('note-text-' + which);
-            var cols = Math.max(1, Math.min(8, parseInt(document.getElementById('note-cols-' + which).value, 10) || 3));
-            var rows = Math.max(1, Math.min(30, parseInt(document.getElementById('note-rows-' + which).value, 10) || 3));
-            var head = '|'; for (var c = 1; c <= cols; c++) head += ' Column ' + c + ' |';
-            var blank = '|'; for (var c2 = 0; c2 < cols; c2++) blank += '  |';
-            var lines = [head]; for (var r = 0; r < rows; r++) lines.push(blank);
-            var pos = ta.selectionStart || 0, text = ta.value;
-            var before = text.slice(0, pos), after = text.slice(pos);
-            if (before && !/\n$/.test(before)) before += '\n';
-            if (after && !/^\n/.test(after)) after = '\n' + after;
-            ta.value = before + lines.join('\n') + after;
-            ta.focus();
-          };
-        </script>
+        <div id="note-ed-{{ which }}" data-note-editor="{{ which }}" style="display:none;"></div>
+        <p style="margin:2px 0 6px;font-size:12px;"><a href="#" id="note-toggle-{{ which }}">Edit as plain text</a> <span class="muted">- add tables, move blocks around, paste cells from Excel or Word</span></p>
         {% if not saved %}<input type="hidden" name="was_default" value="1"><input type="hidden" name="orig" value="{{ current }}">{% endif %}
-        {% if which == 'related_party' %}<p class="muted" style="font-size:12px;">Layout: <code>## Heading</code>, <code>- bullet</code>, table rows as <code>| a | b | c |</code>, <code>**bold**</code>. Use Insert table above for a blank table.</p>{% endif %}
+        {% if which == 'related_party' %}<p class="muted" style="font-size:12px;">Layout: <code>## Heading</code>, <code>- bullet</code>, table rows as <code>| a | b | c |</code>, <code>**bold**</code> (this is what "Edit as plain text" shows).</p>{% endif %}
         <button type="submit" class="btn small gold">Save note</button>
         {% if saved %}<button type="submit" name="reset" value="1" class="btn small secondary" formnovalidate onclick="return confirm('Go back to the standard wording for this note?');">Standard wording</button>{% endif %}
       </form>
@@ -919,6 +898,230 @@
     {{ closing_note_block(next_num + 1, 'Related party transactions', 'related_party', financial_statements.related_party_note if financial_statements else '', default_closing_notes.related_party) }}
     {{ closing_note_block(next_num + 2, 'Contingencies and commitments', 'commitments', financial_statements.commitments_note if financial_statements else '', default_closing_notes.commitments) }}
     {{ closing_note_block(next_num + 3, 'Events after the reporting period', 'subsequent_events', financial_statements.subsequent_events_note if financial_statements else '', default_closing_notes.subsequent_events) }}
+    <style>.note-ed input:focus{outline:2px solid #B8934A;}</style>
+    <script>
+    {% raw %}
+(function () {
+  if (window.NoteEditor) return;
+
+  function parse(text) {
+    var blocks = [], buf = [], tbl = null;
+    function flush() {
+      if (buf.length) {
+        var t = buf.join('\n').replace(/^\n+|\n+$/g, '');
+        if (t.trim()) blocks.push({ t: 'text', v: t });
+        buf = [];
+      }
+    }
+    (text || '').split(/\r?\n/).forEach(function (line) {
+      var s = line.trim();
+      if (s.length > 1 && s.charAt(0) === '|' && s.charAt(s.length - 1) === '|') {
+        if (!tbl) { flush(); tbl = { t: 'table', rows: [] }; blocks.push(tbl); }
+        tbl.rows.push(s.slice(1, -1).split('|').map(function (c) { return c.trim(); }));
+      } else { tbl = null; buf.push(line); }
+    });
+    flush();
+    blocks.forEach(function (b) {
+      if (b.t !== 'table') return;
+      var n = Math.max.apply(null, b.rows.map(function (r) { return r.length; }));
+      b.rows.forEach(function (r) { while (r.length < n) r.push(''); });
+    });
+    return blocks;
+  }
+
+  function serialize(blocks) {
+    return blocks.map(function (b) {
+      if (b.t === 'text') return b.v.replace(/\s+$/, '');
+      return b.rows.map(function (r) {
+        return '| ' + r.map(function (c) { return String(c).replace(/\|/g, '/').replace(/\s*[\r\n]+\s*/g, ' ').trim(); }).join(' | ') + ' |';
+      }).join('\n');
+    }).filter(Boolean).join('\n');
+  }
+
+  // Tab-separated text as Excel and Word put it on the clipboard (cells with line breaks come quoted).
+  function tsv(t) {
+    var rows = [], row = [], cell = '', q = false, i, c;
+    for (i = 0; i < t.length; i++) {
+      c = t.charAt(i);
+      if (q) {
+        if (c === '"') { if (t.charAt(i + 1) === '"') { cell += '"'; i++; } else q = false; }
+        else cell += c;
+      } else if (c === '"' && cell === '') q = true;
+      else if (c === '\t') { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') {
+        if (c === '\r' && t.charAt(i + 1) === '\n') i++;
+        row.push(cell); rows.push(row); row = []; cell = '';
+      } else cell += c;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+
+  function el(tag, attrs, kids) {
+    var e = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      if (k === 'text') e.textContent = attrs[k];
+      else if (k === 'style') e.style.cssText = attrs[k];
+      else e.setAttribute(k, attrs[k]);
+    });
+    (kids || []).forEach(function (kid) { e.appendChild(kid); });
+    return e;
+  }
+
+  function btn(label, title, fn, extra) {
+    var b = el('button', { type: 'button', class: 'btn small secondary', title: title || '', style: 'padding:1px 7px;' + (extra || ''), text: label });
+    b.addEventListener('click', function (ev) { ev.preventDefault(); fn(); });
+    return b;
+  }
+
+  function init(which) {
+    var ta = document.getElementById('note-text-' + which);
+    var host = document.getElementById('note-ed-' + which);
+    var toggle = document.getElementById('note-toggle-' + which);
+    if (!ta || !host) return;
+    var blocks = parse(ta.value), plain = false, focusAt = null;
+
+    function sync() { if (!plain) ta.value = serialize(blocks); }
+
+    function move(i, d) {
+      var j = i + d;
+      if (j < 0 || j >= blocks.length) return;
+      var x = blocks[i]; blocks[i] = blocks[j]; blocks[j] = x; render();
+    }
+
+    function newTable(cols, rows) {
+      var t = { t: 'table', rows: [] }, r, c, row;
+      for (r = 0; r < rows + 1; r++) {
+        row = [];
+        for (c = 0; c < cols; c++) row.push(r === 0 ? 'Column ' + (c + 1) : '');
+        t.rows.push(row);
+      }
+      return t;
+    }
+
+    function pasteInto(b, r, c, text) {
+      var grid = tsv(text);
+      if (grid.length && grid[grid.length - 1].length === 1 && grid[grid.length - 1][0] === '') grid.pop();
+      grid.forEach(function (gr, i) {
+        while (b.rows.length <= r + i) b.rows.push(b.rows[0].map(function () { return ''; }));
+        gr.forEach(function (v, j) {
+          while (b.rows[0].length <= c + j) b.rows.forEach(function (rw) { rw.push(''); });
+          b.rows[r + i][c + j] = v.replace(/\s*[\r\n]+\s*/g, ' ').trim();
+        });
+      });
+    }
+
+    function tableBlock(b, bi) {
+      var cols = b.rows[0].length;
+      var tbl = el('table', { style: 'border-collapse:collapse;font-size:13px;' });
+      if (cols > 1) {
+        var hr = el('tr');
+        for (var c0 = 0; c0 < cols; c0++) {
+          (function (c) {
+            hr.appendChild(el('td', { style: 'text-align:center;padding:0;' }, [btn('\u00d7', 'Delete this column', function () {
+              b.rows.forEach(function (rw) { rw.splice(c, 1); }); render();
+            }, 'font-size:11px;padding:0 5px;')]));
+          })(c0);
+        }
+        tbl.appendChild(hr);
+      }
+      b.rows.forEach(function (row, r) {
+        var tr = el('tr');
+        row.forEach(function (val, c) {
+          var inp = el('input', { type: 'text', 'data-r': r, 'data-c': c, style: 'width:100%;min-width:90px;box-sizing:border-box;border:1px solid #cbd5e1;padding:4px 6px;margin:0;' + (r === 0 ? 'font-weight:700;background:#f1f5f9;' : '') });
+          inp.value = val;
+          inp.addEventListener('input', function () { b.rows[r][c] = inp.value; sync(); });
+          inp.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Enter') {
+              ev.preventDefault();
+              if (r === b.rows.length - 1) { b.rows.push(row.map(function () { return ''; })); }
+              focusAt = { bi: bi, r: r + 1, c: c }; render();
+            }
+          });
+          inp.addEventListener('paste', function (ev) {
+            var cd = ev.clipboardData || window.clipboardData;
+            var text = cd ? cd.getData('text') : '';
+            if (text && (text.indexOf('\t') >= 0 || /\r?\n./.test(text))) {
+              ev.preventDefault(); pasteInto(b, r, c, text); focusAt = { bi: bi, r: r, c: c }; render();
+            }
+          });
+          tr.appendChild(el('td', { style: 'padding:0;' }, [inp]));
+        });
+        tr.appendChild(el('td', { style: 'padding:0 0 0 4px;' }, b.rows.length > 1 ? [btn('\u00d7', 'Delete this row', function () { b.rows.splice(r, 1); render(); }, 'font-size:11px;padding:0 5px;')] : []));
+        tbl.appendChild(tr);
+      });
+      return el('div', { style: 'overflow-x:auto;' }, [tbl,
+        el('div', { style: 'margin-top:4px;display:flex;gap:6px;align-items:center;' }, [
+          btn('+ Row', 'Add a row at the bottom', function () { b.rows.push(b.rows[0].map(function () { return ''; })); focusAt = { bi: bi, r: b.rows.length - 1, c: 0 }; render(); }),
+          btn('+ Column', 'Add a column on the right', function () { b.rows.forEach(function (rw, i) { rw.push(i === 0 ? 'Column ' + (rw.length + 1) : ''); }); render(); }),
+          el('span', { class: 'muted', style: 'font-size:11px;', text: 'Click a cell and paste cells copied from Excel or Word. The top row is the header.' })
+        ])]);
+    }
+
+    function render() {
+      sync();
+      host.innerHTML = '';
+      blocks.forEach(function (b, i) {
+        var bar = el('div', { style: 'display:flex;gap:4px;align-items:center;margin-bottom:3px;' }, [
+          el('span', { class: 'muted', style: 'font-size:11px;min-width:42px;', text: b.t === 'table' ? 'Table' : 'Text' }),
+          btn('\u2191', 'Move up', function () { move(i, -1); }, 'font-size:11px;'),
+          btn('\u2193', 'Move down', function () { move(i, 1); }, 'font-size:11px;'),
+          btn('Delete', 'Delete this block', function () { blocks.splice(i, 1); render(); }, 'font-size:11px;')
+        ]);
+        var body;
+        if (b.t === 'table') body = tableBlock(b, i);
+        else {
+          body = el('textarea', { style: 'width:100%;box-sizing:border-box;', rows: Math.max(2, Math.min(14, b.v.split('\n').length + 1)) });
+          body.value = b.v;
+          body.addEventListener('input', function () { b.v = body.value; sync(); });
+        }
+        host.appendChild(el('div', { style: 'border:1px solid #e2e8f0;border-radius:6px;padding:6px;margin-bottom:8px;background:#fff;' }, [bar, body]));
+      });
+      var cols = el('input', { type: 'number', value: '3', min: '1', max: '10', style: 'width:54px;' });
+      var rows = el('input', { type: 'number', value: '3', min: '1', max: '40', style: 'width:54px;' });
+      host.appendChild(el('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;' }, [
+        btn('+ Text', 'Add a paragraph block', function () { blocks.push({ t: 'text', v: '' }); render(); }),
+        btn('+ Table', 'Add a table', function () {
+          blocks.push(newTable(Math.max(1, Math.min(10, parseInt(cols.value, 10) || 3)), Math.max(1, Math.min(40, parseInt(rows.value, 10) || 3))));
+          focusAt = { bi: blocks.length - 1, r: 1, c: 0 }; render();
+        }),
+        cols, document.createTextNode(' columns'), rows, document.createTextNode(' rows')
+      ]));
+      if (focusAt) {
+        var tb = host.children[focusAt.bi];
+        var f = tb && tb.querySelector('input[data-r="' + focusAt.r + '"][data-c="' + focusAt.c + '"]');
+        if (f) f.focus();
+        focusAt = null;
+      }
+    }
+
+    function show(plainMode) {
+      plain = plainMode;
+      if (plain) {
+        ta.style.display = ''; host.style.display = 'none';
+        toggle.textContent = 'Back to the table editor';
+      } else {
+        blocks = parse(ta.value); ta.style.display = 'none'; host.style.display = '';
+        toggle.textContent = 'Edit as plain text'; render();
+      }
+    }
+
+    toggle.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      if (!plain) { sync(); show(true); } else show(false);
+    });
+    var form = ta.form;
+    if (form) form.addEventListener('submit', sync);
+    show(false);
+  }
+
+  window.NoteEditor = { init: init, parse: parse, serialize: serialize, tsv: tsv };
+  function boot() { Array.prototype.forEach.call(document.querySelectorAll('[data-note-editor]'), function (h) { init(h.getAttribute('data-note-editor')); }); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+
+    {% endraw %}
+    </script>
   </div>
   {% endif %}
 
