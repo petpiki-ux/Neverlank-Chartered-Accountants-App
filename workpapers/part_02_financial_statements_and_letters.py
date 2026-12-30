@@ -21,18 +21,29 @@ def _note_text_to_doc(doc, text):
             r.italic = bool(italic)
             r.underline = bool(underline)
 
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    _ALIGN = {"left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER, "right": WD_ALIGN_PARAGRAPH.RIGHT, "justify": WD_ALIGN_PARAGRAPH.JUSTIFY}
+
+    def layout(par, b):
+        if b.get("align") in _ALIGN:
+            par.alignment = _ALIGN[b["align"]]
+        if b.get("spacing"):
+            par.paragraph_format.line_spacing = b["spacing"]
+
     for b in rpn.parse_blocks(text):
         if b["type"] == "heading":
             p = doc.add_paragraph()
             p.paragraph_format.space_before = Pt(8)
             p.paragraph_format.keep_with_next = True
             runs(p, [(t, True, i_, u_) for t, _, i_, u_ in b["segments"]])
+            layout(p, b)
         elif b["type"] == "bullet":
             try:
                 p = doc.add_paragraph(style="List Bullet")
             except KeyError:
                 p = doc.add_paragraph()
             runs(p, b["segments"])
+            layout(p, b)
         elif b["type"] == "table":
             rows = b["rows"]
             ncols = max(len(r) for r in rows)
@@ -53,9 +64,15 @@ def _note_text_to_doc(doc, text):
             _col_widths(doc, table, fractions)
             if num_n:
                 _right_align(table, first_col=first_num)
+            for ri, r in enumerate(rows):                 # a cell the preparer aligned by hand beats the column's automatic alignment
+                for ci in range(min(ncols, len(r))):
+                    if r[ci].get("align") in _ALIGN:
+                        table.rows[ri].cells[ci].paragraphs[0].alignment = _ALIGN[r[ci]["align"]]
             doc.add_paragraph()
         else:
-            runs(doc.add_paragraph(), b["segments"])
+            p = doc.add_paragraph()
+            runs(p, b["segments"])
+            layout(p, b)
 
 
 def build_financial_statements_docx(engagement, statements, financial_statements, directors_statement=None, audit_opinion=None, client_key_people=None):

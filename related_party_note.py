@@ -205,9 +205,29 @@ def _segments(text):
     return segs
 
 
+_DIRECTIVE_RE = re.compile(r"^((?:\^[crjl]\^|\^s[0-9.]+\^)*)")
+_ALIGN_NAMES = {"c": "center", "r": "right", "j": "justify", "l": "left"}
+
+
+def _peel(text):
+    """A line's layout codes taken off its front: ^c^ centred, ^r^ right, ^j^ justified, ^l^ left, ^s1.5^ line spacing. Returns
+    (text without them, alignment name or None, line spacing as a number or None)."""
+    m = _DIRECTIVE_RE.match(text)
+    align = spacing = None
+    for code in re.findall(r"\^([^^]+)\^", m.group(1)):
+        if code in _ALIGN_NAMES:
+            align = _ALIGN_NAMES[code]
+        elif code.startswith("s"):
+            try:
+                spacing = float(code[1:])
+            except ValueError:
+                pass
+    return text[m.end():], align, spacing
+
+
 def parse_blocks(text):
     """Blocks of a note's text: {"type": "heading"|"para"|"bullet"|"table", ...}. "segments" is a list of (text, bold, italic, underline) for heading, para and
-    bullet; a table has "rows" (list of rows, each a list of {"segments", "num"}) with the first row the header, and "numcols" (the figures columns)."""
+    bullet; a table has "rows" (list of rows, each a list of {"segments", "num"}) with the first row the header, and "numcols" (the figures columns). Every block but a table also has "align" (left / center / right / justify or None) and "spacing" (line spacing or None); a table cell has "align"."""
     blocks, table = [], None
     for raw in (text or "").splitlines():
         line = raw.strip()
@@ -216,17 +236,23 @@ def parse_blocks(text):
             if table is None:
                 table = {"type": "table", "rows": []}
                 blocks.append(table)
-            table["rows"].append([{"segments": _segments(c), "num": bool(_NUM_RE.match(re.sub(r"\*\*|~~|\+\+", "", c).strip())) and bool(c.strip())} for c in cells])
+            row = []
+            for c in cells:
+                c, align, _ = _peel(c)
+                row.append({"segments": _segments(c), "align": align, "num": bool(_NUM_RE.match(re.sub(r"\*\*|~~|\+\+", "", c).strip())) and bool(c.strip())})
+            table["rows"].append(row)
             continue
         table = None
         if not line:
             continue
+        line, align, spacing = _peel(line)
         if line.startswith("## "):
             blocks.append({"type": "heading", "segments": _segments(line[3:].strip())})
         elif line.startswith("- "):
             blocks.append({"type": "bullet", "segments": _segments(line[2:].strip())})
         else:
             blocks.append({"type": "para", "segments": _segments(line)})
+        blocks[-1]["align"], blocks[-1]["spacing"] = align, spacing
     for b in blocks:
         if b["type"] == "table":
             # A column is a figures column when a cell below the header holds a figure: the whole column (header included) is right-aligned.

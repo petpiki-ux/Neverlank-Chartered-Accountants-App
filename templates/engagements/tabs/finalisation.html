@@ -713,10 +713,10 @@
     {% set current = saved or default %}
     {% if num %}<h4>{{ num }}. {{ title }}</h4>{% else %}<h5 id="{{ which }}-note" style="margin:14px 0 4px;">{{ title }}</h5>{% endif %}
     {% for b in note_blocks(current) %}
-      {% if b.type == 'heading' %}<p style="margin:10px 0 2px;font-weight:600;">{{ segs(b.segments) }}</p>
-      {% elif b.type == 'bullet' %}<ul style="margin:2px 0 2px 18px;padding:0;"><li>{{ segs(b.segments) }}</li></ul>
-      {% elif b.type == 'table' %}<table style="width:100%;margin:4px 0 8px;font-size:13px;">{% for row in b.rows %}{% set tag = 'th' if loop.first else 'td' %}<tr>{% for cell in row %}<{{ tag }} style="text-align:{{ 'right' if loop.index0 in b.numcols else 'left' }};{% if loop.index0 in b.numcols %}white-space:nowrap;{% endif %}">{{ segs(cell.segments) }}</{{ tag }}>{% endfor %}</tr>{% endfor %}</table>
-      {% else %}<p style="margin:4px 0;">{{ segs(b.segments) }}</p>{% endif %}
+      {% if b.type == 'heading' %}<p style="margin:10px 0 2px;font-weight:600;{% if b.align %}text-align:{{ b.align }};{% endif %}{% if b.spacing %}line-height:{{ b.spacing }};{% endif %}">{{ segs(b.segments) }}</p>
+      {% elif b.type == 'bullet' %}<ul style="margin:2px 0 2px 18px;padding:0;"><li style="{% if b.align %}text-align:{{ b.align }};{% endif %}{% if b.spacing %}line-height:{{ b.spacing }};{% endif %}">{{ segs(b.segments) }}</li></ul>
+      {% elif b.type == 'table' %}<table style="width:100%;margin:4px 0 8px;font-size:13px;">{% for row in b.rows %}{% set tag = 'th' if loop.first else 'td' %}<tr>{% for cell in row %}<{{ tag }} style="text-align:{{ cell.align or ('right' if loop.index0 in b.numcols else 'left') }};{% if loop.index0 in b.numcols %}white-space:nowrap;{% endif %}">{{ segs(cell.segments) }}</{{ tag }}>{% endfor %}</tr>{% endfor %}</table>
+      {% else %}<p style="margin:4px 0;{% if b.align %}text-align:{{ b.align }};{% endif %}{% if b.spacing %}line-height:{{ b.spacing }};{% endif %}">{{ segs(b.segments) }}</p>{% endif %}
     {% endfor %}
     {% if '[' in current and ']' in current %}<p class="muted" style="font-size:12px;color:#b45309;">This note still has a [bracketed prompt] to complete or remove before the statements are issued.</p>{% endif %}
     <details style="margin:0 0 10px;">
@@ -922,15 +922,34 @@
     return m[1] + s + m[3];
   }
   function tidy(s) { return s.replace(/\*\*\*\*/g, '').replace(/~~~~/g, '').replace(/\+\+\+\+/g, ''); }
+  // ---- layout codes at the front of a line (or table cell): ^c^ centre, ^r^ right, ^j^ justify, ^l^ left, ^s1.5^ line spacing ----
+  var DIR_RE = /^((?:\^[crjl]\^|\^s[0-9.]+\^)*)/;
+  var ALIGN_CODE = { center: 'c', right: 'r', justify: 'j' };
+  var CODE_ALIGN = { c: 'center', r: 'right', j: 'justify', l: 'left' };
+  function peel(text) {
+    var m = DIR_RE.exec(text || ''), align = '', spacing = '';
+    (m[1].match(/\^[^^]+\^/g) || []).forEach(function (code) {
+      var k = code.slice(1, -1);
+      if (CODE_ALIGN[k]) align = CODE_ALIGN[k];
+      else if (k.charAt(0) === 's') spacing = k.slice(1);
+    });
+    return { rest: (text || '').slice(m[0].length), align: align, spacing: spacing };
+  }
+  function dirCode(align, spacing) {
+    return (ALIGN_CODE[align] ? '^' + ALIGN_CODE[align] + '^' : '') + (spacing && /^[0-9.]+$/.test(spacing) ? '^s' + spacing + '^' : '');
+  }
+  function elAlign(n) { return (n.style && n.style.textAlign) || (n.getAttribute && n.getAttribute('align')) || ''; }
+
   // The text of an editable area as markup. blockMode: lines come from <div>/<br>; otherwise (a table cell) everything is one line.
   function readMarkup(root, blockMode) {
-    var out = [], cur = '';
+    var out = [], cur = '', dir = '';
+    function flushLine() { if (cur.trim() !== '') out.push(dir + cur); cur = ''; }
     function walk(node, f) {
       Array.prototype.forEach.call(node.childNodes, function (n) {
         if (n.nodeType === 3) { cur += wrap(n.nodeValue.replace(/\u00a0/g, ' '), f); return; }
         if (n.nodeType !== 1) return;
         var tag = n.tagName.toLowerCase();
-        if (tag === 'br') { if (blockMode) { out.push(cur); cur = ''; } else cur += ' '; return; }
+        if (tag === 'br') { if (blockMode) flushLine(); else cur += ' '; return; }
         var st = n.style || {};
         var g = {
           b: f.b || tag === 'b' || tag === 'strong' || /bold|^[6-9]00$/.test(st.fontWeight || ''),
@@ -938,14 +957,16 @@
           u: f.u || tag === 'u' || /underline/.test(st.textDecoration || '')
         };
         var isBlock = blockMode && (tag === 'div' || tag === 'p');
-        if (isBlock && cur !== '') { out.push(cur); cur = ''; }
+        var prevDir = dir;
+        if (isBlock) { flushLine(); dir = dirCode(elAlign(n), st.lineHeight); }
         walk(n, g);
-        if (isBlock && cur !== '') { out.push(cur); cur = ''; }
+        if (isBlock) { flushLine(); dir = prevDir; }
       });
     }
     walk(root, {});
-    if (cur !== '') out.push(cur);
-    return tidy(out.filter(function (l) { return l.trim(); }).join(blockMode ? '\n' : ' ')).trim();
+    flushLine();
+    if (blockMode) return tidy(out.join('\n')).trim();
+    return (dirCode(root.getAttribute('data-align') || '', '') + tidy(out.join(' '))).trim();
   }
 
   function parse(text) {
@@ -1081,7 +1102,7 @@
 
     // a figures column: some cell below the header is a number, such as 1,234 or (1,234) or a dash
     function isNumCol(b, c) {
-      return b.rows.slice(1).some(function (row) { return /^\(?-?[\d,]+(\.\d+)?\)?$|^\u2014$|^-$/.test(String(row[c] || '').replace(/\*\*|~~|\+\+/g, '').trim()); });
+      return b.rows.slice(1).some(function (row) { return /^\(?-?[\d,]+(\.\d+)?\)?$|^\u2014$|^-$/.test(peel(String(row[c] || '')).rest.replace(/\*\*|~~|\+\+/g, '').trim()); });
     }
 
     function tableBlock(b, bi) {
@@ -1101,8 +1122,10 @@
       b.rows.forEach(function (row, r) {
         var tr = el('tr');
         row.forEach(function (val, c) {
-          var cell = editable(markupToHtml(val), false,
-            'min-width:90px;box-sizing:border-box;border:1px solid #cbd5e1;padding:4px 6px;min-height:1.4em;background:#fff;' + (r === 0 ? 'font-weight:700;background:#f1f5f9;' : '') + (isNumCol(b, c) ? 'text-align:right;' : ''));
+          var pc = peel(val);
+          var cell = editable(markupToHtml(pc.rest), false,
+            'min-width:90px;box-sizing:border-box;border:1px solid #cbd5e1;padding:4px 6px;min-height:1.4em;background:#fff;' + (r === 0 ? 'font-weight:700;background:#f1f5f9;' : '') + (pc.align ? 'text-align:' + pc.align + ';' : (isNumCol(b, c) ? 'text-align:right;' : '')));
+          if (pc.align) cell.setAttribute('data-align', pc.align);
           cell.setAttribute('data-r', r); cell.setAttribute('data-c', c);
           cell.addEventListener('input', function () { b.rows[r][c] = readMarkup(cell, false); sync(); });
           cell.addEventListener('keydown', function (ev) {
@@ -1129,7 +1152,10 @@
     }
 
     function textBlock(b) {
-      var html = (b.v || '').split('\n').filter(function (l) { return l.trim(); }).map(function (l) { return '<div>' + markupToHtml(l) + '</div>'; }).join('');
+      var html = (b.v || '').split('\n').filter(function (l) { return l.trim(); }).map(function (l) {
+        var pl = peel(l), st = (pl.align ? 'text-align:' + pl.align + ';' : '') + (pl.spacing ? 'line-height:' + pl.spacing + ';' : '');
+        return '<div' + (st ? ' style="' + st + '"' : '') + '>' + markupToHtml(pl.rest) + '</div>';
+      }).join('');
       var d = editable(html || '<div><br></div>', true,
         'min-height:3.2em;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:4px;padding:6px 8px;background:#fff;white-space:pre-wrap;');
       d.addEventListener('input', function () { b.v = readMarkup(d, true); sync(); });
@@ -1145,14 +1171,111 @@
       ]);
     }
 
+    // ---- the editable that last had the cursor, and where the cursor was (kept while a toolbar menu has the focus) ----
+    var saved = null;
+    function editableOf(node) {
+      while (node && node !== rich) { if (node.nodeType === 1 && node.getAttribute('contenteditable') === 'true') return node; node = node.parentNode; }
+      return null;
+    }
+    document.addEventListener('selectionchange', function () {
+      var sel = window.getSelection();
+      if (!sel || !sel.rangeCount) return;
+      var ed = editableOf(sel.getRangeAt(0).commonAncestorContainer);
+      if (ed && rich.contains(ed)) { saved = { ed: ed, range: sel.getRangeAt(0).cloneRange() }; markActive(); }
+    });
+
+    // every line of a paragraph block is a <div>; wrap loose text so a line can carry its own alignment and spacing
+    function lineDivs(ed) {
+      var kids = Array.prototype.slice.call(ed.childNodes), group = null;
+      kids.forEach(function (n) {
+        var isLine = n.nodeType === 1 && /^(div|p)$/i.test(n.tagName);
+        if (isLine) { group = null; return; }
+        if (n.nodeType === 1 && n.tagName.toLowerCase() === 'br' && !group) { var d0 = document.createElement('div'); ed.replaceChild(d0, n); d0.appendChild(n); return; }
+        if (!group) { group = document.createElement('div'); ed.insertBefore(group, n); }
+        group.appendChild(n);
+      });
+      var divs = Array.prototype.filter.call(ed.childNodes, function (n) { return n.nodeType === 1 && /^(div|p)$/i.test(n.tagName); });
+      if (!divs.length) { var d = document.createElement('div'); d.appendChild(document.createElement('br')); ed.appendChild(d); divs = [d]; }
+      return divs;
+    }
+    function targetLines() {
+      if (!saved || !document.contains(saved.ed)) return null;
+      var ed = saved.ed;
+      if (ed.hasAttribute('data-r')) return { cell: ed };
+      var divs = lineDivs(ed), r = saved.range, hit = divs.filter(function (d) { try { return r.intersectsNode(d); } catch (e) { return false; } });
+      return { ed: ed, lines: hit.length ? hit : [divs[0]] };
+    }
+    function applyLayout(kind, value) {
+      var t = targetLines();
+      if (!t) return;
+      var ed = t.cell || t.ed;
+      if (t.cell) {
+        if (kind === 'align') { if (value === 'left') { t.cell.removeAttribute('data-align'); t.cell.style.textAlign = ''; } else { t.cell.setAttribute('data-align', value); t.cell.style.textAlign = value; } }
+      } else {
+        t.lines.forEach(function (d) {
+          if (kind === 'align') d.style.textAlign = value === 'left' ? '' : value;
+          else d.style.lineHeight = value || '';
+        });
+      }
+      ed.dispatchEvent(new Event('input', { bubbles: true }));
+      markActive();
+    }
+    var alignBtns = {};
+    function markActive() {
+      var t = targetLines();
+      var cur = 'left';
+      if (t) { var first = t.cell || t.lines[0]; cur = (t.cell ? t.cell.getAttribute('data-align') : elAlign(first)) || 'left'; }
+      Object.keys(alignBtns).forEach(function (k) { alignBtns[k].style.boxShadow = k === cur ? 'inset 0 0 0 2px #0F2942' : ''; alignBtns[k].style.background = k === cur ? '#e2e8f0' : ''; });
+    }
+    function icon(kind) {            // four lines, as on the Word toolbar
+      var spans = { left: [[2, 16], [2, 11], [2, 16], [2, 11]], center: [[2, 16], [5, 13], [2, 16], [5, 13]], right: [[2, 16], [7, 16], [2, 16], [7, 16]], justify: [[2, 16], [2, 16], [2, 16], [2, 16]] }[kind];
+      var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('width', '16'); svg.setAttribute('height', '14'); svg.setAttribute('viewBox', '0 0 18 14');
+      spans.forEach(function (sp, i) {
+        var ln = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        ln.setAttribute('x1', sp[0]); ln.setAttribute('x2', sp[1]); ln.setAttribute('y1', 2 + i * 3.4); ln.setAttribute('y2', 2 + i * 3.4);
+        ln.setAttribute('stroke', '#0F2942'); ln.setAttribute('stroke-width', '1.6');
+        svg.appendChild(ln);
+      });
+      return svg;
+    }
+    function alignButton(kind, title) {
+      var b = el('button', { type: 'button', class: 'btn small secondary', title: title, style: 'padding:2px 6px;line-height:1;' }, [icon(kind)]);
+      b.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+      b.addEventListener('click', function (ev) { ev.preventDefault(); applyLayout('align', kind); });
+      alignBtns[kind] = b;
+      return b;
+    }
+    function spacingMenu() {
+      var wrap = el('span', { style: 'position:relative;display:inline-block;' });
+      var menu = el('div', { style: 'display:none;position:absolute;top:100%;left:0;margin-top:2px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,.12);padding:4px;z-index:5;min-width:120px;' });
+      var open = el('button', { type: 'button', class: 'btn small secondary', title: 'Line spacing', style: 'padding:2px 6px;line-height:1;', text: '\u2195 \u25BE' });
+      [['Default', ''], ['1.0', '1'], ['1.15', '1.15'], ['1.5', '1.5'], ['2.0', '2'], ['2.5', '2.5']].forEach(function (o) {
+        var it = el('button', { type: 'button', style: 'display:block;width:100%;text-align:left;border:0;background:none;padding:3px 8px;cursor:pointer;font-size:12px;', text: o[0] });
+        it.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+        it.addEventListener('click', function (ev) { ev.preventDefault(); menu.style.display = 'none'; applyLayout('spacing', o[1]); });
+        menu.appendChild(it);
+      });
+      open.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+      open.addEventListener('click', function (ev) { ev.preventDefault(); menu.style.display = menu.style.display === 'none' ? 'block' : 'none'; });
+      wrap.appendChild(open); wrap.appendChild(menu);
+      return wrap;
+    }
+
     function toolbar() {
       function fmt(cmd) { document.execCommand(cmd, false, null); }
-      return el('div', { style: 'display:flex;gap:4px;align-items:center;margin-bottom:8px;position:sticky;top:0;z-index:2;background:#f8fafc;padding:4px 6px;border:1px solid #e2e8f0;border-radius:6px;' }, [
+      alignBtns = {};
+      var bar = el('div', { style: 'display:flex;gap:4px;align-items:center;margin-bottom:8px;position:sticky;top:0;z-index:2;background:#f8fafc;padding:4px 6px;border:1px solid #e2e8f0;border-radius:6px;flex-wrap:wrap;' }, [
         btn('B', 'Bold (Ctrl+B)', function () { fmt('bold'); }, 'font-weight:700;min-width:28px;'),
         btn('I', 'Italic (Ctrl+I)', function () { fmt('italic'); }, 'font-style:italic;min-width:28px;'),
         btn('U', 'Underline (Ctrl+U)', function () { fmt('underline'); }, 'text-decoration:underline;min-width:28px;'),
-        el('span', { class: 'muted', style: 'font-size:11px;margin-left:6px;', text: 'Select text in a paragraph or table cell, then click B, I or U.' })
+        el('span', { style: 'width:1px;height:18px;background:#cbd5e1;margin:0 4px;' }),
+        alignButton('left', 'Align left'), alignButton('center', 'Centre'), alignButton('right', 'Align right'), alignButton('justify', 'Justify'),
+        el('span', { style: 'width:1px;height:18px;background:#cbd5e1;margin:0 4px;' }),
+        spacingMenu(),
+        el('span', { class: 'muted', style: 'font-size:11px;margin-left:6px;', text: 'Select text, then format. Alignment and spacing apply to the paragraph or table cell you are in.' })
       ]);
+      return bar;
     }
 
     function render() {
