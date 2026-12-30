@@ -52,8 +52,8 @@ def build_financial_statements_docx(engagement, statements, financial_statements
         for r in rows:
             row = table.add_row().cells
             row[0].text = r["label"]
-            row[1].text = _fmt_whole(r["current"])
-            row[2].text = _fmt_whole(r.get("prior", 0))
+            row[1].text = "" if r["current"] is None else _fmt_whole(r["current"])
+            row[2].text = "" if r.get("prior", 0) is None else _fmt_whole(r.get("prior", 0))
             if r.get("bold"):
                 for c in row:
                     for p in c.paragraphs:
@@ -346,11 +346,13 @@ def build_financial_statements_docx(engagement, statements, financial_statements
                 movement_table(f"{note['number']}. {note['title']}", note, level=2)
                 _extra_note_tables(doc, note)
                 continue
-            account_rows = [
-                {"label": a.get("label") or _strip_account_number(a["account_name"]),
-                 "current": a["current"], "prior": a["prior"]}
-                for a in note["accounts"]
-            ] + [{"label": "Total", "current": note["total"]["current"], "prior": note["total"]["prior"], "bold": True}]
+            account_rows = []
+            for a in note["accounts"]:
+                if a.get("group_first"):
+                    account_rows.append({"label": a["group"], "current": None, "prior": None, "bold": True})
+                label = a.get("label") or _strip_account_number(a["account_name"])
+                account_rows.append({"label": ("\u2003" + label) if a.get("group") else label, "current": a["current"], "prior": a["prior"]})
+            account_rows += [{"label": "Total", "current": note["total"]["current"], "prior": note["total"]["prior"], "bold": True}]
             two_col_table(f"{note['number']}. {note['title']}", account_rows, level=2)
             if note.get("loan_layout"):
                 _loan_note_layout(doc, note["loan_layout"])

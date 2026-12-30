@@ -83,6 +83,7 @@ _LABEL_CATEGORY_WORDS = (
     "distribution costs", "distribution expenses", "selling and distribution costs", "selling and distribution expenses", "selling expenses",
     "marketing expenses", "operating expenses", "operating costs", "other operating expenses", "other expenses", "other income",
     "staff costs", "employee costs", "general expenses",
+    "bank",   # "Bank - Ecobank USD account" -> "Ecobank USD account". "Input VAT - ..." keeps its prefix on purpose.
 )
 _LABEL_PREFIXES = sorted({c[1].lower() for c in FS_CATEGORIES if c[2] == "PL"} | set(_LABEL_CATEGORY_WORDS), key=len, reverse=True)
 _LABEL_PREFIX_RE = _re_label.compile(r"^\s*(?:" + "|".join(_re_label.escape(w) for w in _LABEL_PREFIXES) + r")\s*[-\u2013\u2014:/]\s*(?=\S)", _re_label.I)

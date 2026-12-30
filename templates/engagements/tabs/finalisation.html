@@ -829,7 +829,8 @@
       <thead><tr><th style="width:56%;">Account</th><th class="text-right" style="white-space:pre-line;width:22%;">{{ yl[0].replace(' ', '\n', 1) }}</th><th class="text-right" style="white-space:pre-line;width:22%;">{{ yl[1].replace(' ', '\n', 1) }}</th></tr></thead>
       <tbody>
         {% for a in note.accounts %}
-        <tr><td>{{ a.label or a.account_name }}{% if a.adj %} <span class="muted" style="font-size:11px;" title="This line includes audit adjustments (see the Adjustments section above)">&mdash; {% if a.from_tb is defined and not a.from_tb %}not in the trial balance; {% endif %}journal {% for j in a.adj %}{{ j.ref }} ({{ 'prior' if j.period == 'prior' else 'current' }} {{ '%.0f'|format(j.amount) }}){% if not loop.last %}, {% endif %}{% endfor %}{% endif %}{% if a.adj %}</span>{% endif %}</td><td class="text-right">{{ '%.0f'|format(a.current) }}</td><td class="text-right">{{ '%.0f'|format(a.prior) }}</td></tr>
+        {% if a.group_first %}<tr><td colspan="3"><strong>{{ a.group }}</strong></td></tr>{% endif %}
+        <tr><td{% if a.group %} style="padding-left:22px;"{% endif %}>{{ a.label or a.account_name }}{% if a.adj %} <span class="muted" style="font-size:11px;" title="This line includes audit adjustments (see the Adjustments section above)">&mdash; {% if a.from_tb is defined and not a.from_tb %}not in the trial balance; {% endif %}journal {% for j in a.adj %}{{ j.ref }} ({{ 'prior' if j.period == 'prior' else 'current' }} {{ '%.0f'|format(j.amount) }}){% if not loop.last %}, {% endif %}{% endfor %}{% endif %}{% if a.adj %}</span>{% endif %}</td><td class="text-right">{{ '%.0f'|format(a.current) }}</td><td class="text-right">{{ '%.0f'|format(a.prior) }}</td></tr>
         {% endfor %}
         <tr><td><strong>Total</strong></td><td class="text-right"><strong>{{ '%.0f'|format(note.total.current) }}</strong></td><td class="text-right"><strong>{{ '%.0f'|format(note.total.prior) }}</strong></td></tr>
       </tbody>
