@@ -207,7 +207,7 @@ def _segments(text):
 
 def parse_blocks(text):
     """Blocks of a note's text: {"type": "heading"|"para"|"bullet"|"table", ...}. "segments" is a list of (text, bold, italic, underline) for heading, para and
-    bullet; a table has "rows" (list of rows, each a list of {"segments", "num"}) with the first row the header."""
+    bullet; a table has "rows" (list of rows, each a list of {"segments", "num"}) with the first row the header, and "numcols" (the figures columns)."""
     blocks, table = [], None
     for raw in (text or "").splitlines():
         line = raw.strip()
@@ -227,4 +227,8 @@ def parse_blocks(text):
             blocks.append({"type": "bullet", "segments": _segments(line[2:].strip())})
         else:
             blocks.append({"type": "para", "segments": _segments(line)})
+    for b in blocks:
+        if b["type"] == "table":
+            # A column is a figures column when a cell below the header holds a figure: the whole column (header included) is right-aligned.
+            b["numcols"] = sorted({ci for row in b["rows"][1:] for ci, cell in enumerate(row) if cell["num"]})
     return blocks

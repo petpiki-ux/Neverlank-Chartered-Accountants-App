@@ -715,7 +715,7 @@
     {% for b in note_blocks(current) %}
       {% if b.type == 'heading' %}<p style="margin:10px 0 2px;font-weight:600;">{{ segs(b.segments) }}</p>
       {% elif b.type == 'bullet' %}<ul style="margin:2px 0 2px 18px;padding:0;"><li>{{ segs(b.segments) }}</li></ul>
-      {% elif b.type == 'table' %}<table style="width:100%;margin:4px 0 8px;font-size:13px;">{% for row in b.rows %}{% set tag = 'th' if loop.first else 'td' %}<tr>{% for cell in row %}<{{ tag }}{% if cell.num %} style="text-align:right;"{% endif %}>{{ segs(cell.segments) }}</{{ tag }}>{% endfor %}</tr>{% endfor %}</table>
+      {% elif b.type == 'table' %}<table style="width:100%;margin:4px 0 8px;font-size:13px;">{% for row in b.rows %}{% set tag = 'th' if loop.first else 'td' %}<tr>{% for cell in row %}<{{ tag }} style="text-align:{{ 'right' if loop.index0 in b.numcols else 'left' }};{% if loop.index0 in b.numcols %}white-space:nowrap;{% endif %}">{{ segs(cell.segments) }}</{{ tag }}>{% endfor %}</tr>{% endfor %}</table>
       {% else %}<p style="margin:4px 0;">{{ segs(b.segments) }}</p>{% endif %}
     {% endfor %}
     {% if '[' in current and ']' in current %}<p class="muted" style="font-size:12px;color:#b45309;">This note still has a [bracketed prompt] to complete or remove before the statements are issued.</p>{% endif %}
@@ -1079,6 +1079,11 @@
       if (text) document.execCommand('insertText', false, text);
     }
 
+    // a figures column: some cell below the header is a number, such as 1,234 or (1,234) or a dash
+    function isNumCol(b, c) {
+      return b.rows.slice(1).some(function (row) { return /^\(?-?[\d,]+(\.\d+)?\)?$|^\u2014$|^-$/.test(String(row[c] || '').replace(/\*\*|~~|\+\+/g, '').trim()); });
+    }
+
     function tableBlock(b, bi) {
       var cols = b.rows[0].length;
       var tbl = el('table', { style: 'border-collapse:collapse;font-size:13px;' });
@@ -1097,7 +1102,7 @@
         var tr = el('tr');
         row.forEach(function (val, c) {
           var cell = editable(markupToHtml(val), false,
-            'min-width:90px;box-sizing:border-box;border:1px solid #cbd5e1;padding:4px 6px;min-height:1.4em;background:#fff;' + (r === 0 ? 'font-weight:700;background:#f1f5f9;' : ''));
+            'min-width:90px;box-sizing:border-box;border:1px solid #cbd5e1;padding:4px 6px;min-height:1.4em;background:#fff;' + (r === 0 ? 'font-weight:700;background:#f1f5f9;' : '') + (isNumCol(b, c) ? 'text-align:right;' : ''));
           cell.setAttribute('data-r', r); cell.setAttribute('data-c', c);
           cell.addEventListener('input', function () { b.rows[r][c] = readMarkup(cell, false); sync(); });
           cell.addEventListener('keydown', function (ev) {
