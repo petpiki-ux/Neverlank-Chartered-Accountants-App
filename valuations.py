@@ -10,12 +10,14 @@ cannot be deleted (remove the signature first), because it may already have been
 """
 from datetime import date, datetime
 
-from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, flash, redirect, jsonify, render_template, request, url_for
 from flask_login import current_user, login_required
 
 import valuation_docs as VD
+import valuation_plant as VP
 from extensions import db
-from models import Client, ValuationCertificate, user_can_access_client, visible_clients
+from models import (Client, Engagement, TrialBalance, TrialBalanceLine, ValuationCertificate, user_can_access_client, user_can_access_engagement,
+                    visible_clients)
 
 valuations_bp = Blueprint("valuations", __name__, url_prefix="/valuations")
 
@@ -52,9 +54,12 @@ def _date(value):
     return datetime.strptime(value, "%Y-%m-%d").date() if value else None
 
 
-def _read_form(cert):
+def _read_form(cert, plant=False):
     """Copy the posted form onto the certificate. Returns an error message or None."""
     f = request.form
+    details, details_error = VP.read_form(f) if plant else (None, None)
+    if plant:
+        cert.details_json = VP.dump(details)   # kept even when something is wrong, so the form comes back as it was typed
     for name in TEXT_FIELDS:
         if name in f:
             setattr(cert, name, f.get(name, "").strip())
@@ -77,6 +82,13 @@ def _read_form(cert):
         return "Enter the client the certificate is for."
     if not cert.valuation_date:
         return "Enter the valuation date."
+    if plant:
+        if details_error:
+            return details_error
+        bad = VP.problems(details)
+        if bad:
+            return " ".join(bad)
+        VP.apply_figures(cert, details)
     problems = VD.figures_problems(cert)
     if problems:
         return " ".join(problems)
@@ -90,8 +102,25 @@ def _read_form(cert):
     return None
 
 
+def _tb_choices():
+    """Engagements whose trial balance has property, plant and equipment, for "Bring in from a trial balance"."""
+    ids = [c.id for c in visible_clients(current_user)]
+    rows = (Engagement.query.join(TrialBalance, TrialBalance.engagement_id == Engagement.id)
+            .join(TrialBalanceLine, TrialBalanceLine.trial_balance_id == TrialBalance.id)
+            .filter(TrialBalanceLine.fs_category == "ppe", Engagement.client_id.in_(ids)).distinct().all()) if ids else []
+    out = [(e.id, f"{e.client.name} - {e.title}") for e in rows if user_can_access_engagement(current_user, e)]
+    out.sort(key=lambda x: x[1].lower())
+    return out
+
+
+def _is_audit_client(cert):
+    """The linked client also has an audit engagement here, which the certification has to say."""
+    return bool(cert.client_id and Engagement.query.filter(Engagement.client_id == cert.client_id, Engagement.type.ilike("%audit%")).first())
+
+
 def _form_context(cert, error=None, template_key=None):
     return {"cert": cert, "error": error, "clients": visible_clients(current_user), "currencies": VD.CURRENCIES,
+            "plant": VP.load(cert), "plant_tables": VP.TABLES, "tb_choices": _tb_choices() if VP.load(cert) else [],
             "template_key": template_key, "templates": VD.TEMPLATES, "left": VD.unresolved(cert) if cert.client_name or cert.intro else []}
 
 
@@ -113,7 +142,7 @@ def new_certificate():
     key = request.values.get("template", "")
     if request.method == "POST":
         cert = ValuationCertificate(created_by_id=current_user.id)
-        error = _read_form(cert)
+        error = _read_form(cert, plant=key == "plant")
         if error:
             return render_template("valuations/form.html", **_form_context(cert, error, key))
         db.session.add(cert)
@@ -126,6 +155,8 @@ def new_certificate():
     cert.reference = VD.next_reference()
     cert.certificate_date = date.today()
     cert.valuation_date = date.today()
+    if key == "plant":
+        cert.details_json = VP.dump(VP.DEFAULT_DETAILS)
     return render_template("valuations/form.html", **_form_context(cert, None, key))
 
 
@@ -136,8 +167,9 @@ def edit_certificate(cert_id):
     cert = _get(cert_id)
     if request.method == "POST":
         was_signed = VD.sign_state(cert)
-        error = _read_form(cert)
+        error = _read_form(cert, plant=VP.load(cert) is not None)
         if error:
+            db.session.expunge(cert)   # keep what was typed on the form, save none of it
             db.session.rollback()
             return render_template("valuations/form.html", **_form_context(cert, error))
         db.session.commit()
@@ -163,6 +195,20 @@ def delete_certificate(cert_id):
     return redirect(url_for("valuations.list_certificates"))
 
 
+@valuations_bp.route("/plant/trial-balance/<int:engagement_id>")
+@login_required
+def plant_from_trial_balance(engagement_id):
+    """The property, plant and equipment accounts of an engagement's trial balance, for the component table."""
+    _require_senior()
+    eng = Engagement.query.get_or_404(engagement_id)
+    if not user_can_access_engagement(current_user, eng):
+        abort(403, description="You are not working on this engagement, so you cannot use its trial balance.")
+    tb = TrialBalance.query.filter_by(engagement_id=eng.id).first()
+    lines = TrialBalanceLine.query.filter_by(trial_balance_id=tb.id).order_by(TrialBalanceLine.id).all() if tb else []
+    rows, contra = VP.components_from_tb(lines)
+    return jsonify(components=rows, depreciation=contra)
+
+
 # ------------------------------------------------------------------------------------------------ view / download
 
 def _render_blocks(text):
@@ -179,7 +225,10 @@ def view_certificate(cert_id):
         conclusion=VD.conclusion_parts(cert), value_head=head, value_rows=vrows, money=VD.money, long_date=VD.long_date,
         intro=VD.pieces(cert.intro or ""), range_note=VD.pieces(cert.range_note or ""), approach=_render_blocks(cert.approach),
         assumptions=_render_blocks(cert.assumptions), certification=_render_blocks(cert.certification), sources=VD.sources_list(cert),
-        prefix=VD.prefix(cert), firm_address=VD.firm_address(), signed=VD.sign_state(cert), is_senior=_is_senior())
+        lab=VD.labels(cert), extras=[dict(s, paras=[VD.pieces(t) for t in s["paras"]], after=[VD.pieces(t) for t in s["after"]],
+                                          cells=[[VD.pieces(t) for t in row] for row in s["table"]["rows"]] if s["table"] else [])
+                                     for s in VD.extra_sections(cert)],
+        audit_client=_is_audit_client(cert), prefix=VD.prefix(cert), firm_address=VD.firm_address(), signed=VD.sign_state(cert), is_senior=_is_senior())
 
 
 @valuations_bp.route("/<int:cert_id>/download/<fmt>")

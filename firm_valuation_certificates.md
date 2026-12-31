@@ -22,6 +22,17 @@ First use: the Broxmen Investments coal claim, Binga (NCA/DVC/2026/001, US$1,000
 - **Placeholders**: whatever the app cannot know stays as a visible `[CONFIRM: ...]` (yellow in Word and on screen, red in the PDF). The letterhead shows "DRAFT - placeholders to complete", and **the certificate cannot be signed until they are completed**. The Broxmen wording carries two: the title reference (claim or special grant number, registration date and registering office) and the statement "I have no interest in the subject asset", which only the signatory can confirm.
 - **Layout** follows the firm's other documents: navy letterhead band with logo, details strip (certificate no., valuation date, issued, currency), a "Prepared for" panel, gold-ruled headings, a particulars table with tinted labels, a navy-header value table with the Adopted row highlighted and a navy Adopted value panel, bullets for the assumptions, a signature block (signature, rule, name and credentials, title, address, date), the sources, and the navy footer with page numbers. A4.
 
+## Plant and equipment valuations (cost approach)
+
+The third starting point, for plant under construction or newly installed. `valuation_plant.py` holds the arithmetic, the default wording and the report sections; everything typed is kept as JSON in `ValuationCertificate.details_json` (new nullable column, added at start-up).
+
+- **Components**: cost excluding input VAT, a supportable deduction for wear or obsolescence, last year's cost, and the input VAT. They can be brought in from an engagement's trial balance (property, plant and equipment accounts, before journals). Accumulated depreciation is reported but not deducted.
+- **Worked out**: low / adopted / high from the range percentages, each component's share, movement since the last year end, cost per unit of capacity against a published plant, and the value under each sensitivity. Component values are rounded to whole units first, so printed columns add up.
+- **Net of input VAT**: the VAT is shown and never included. Liabilities are never deducted: it is a value of the plant, not the company. For a company value, bring the certificate into a Valuation Model as a component and enter the cash and debt there.
+- **Sections**: value by component, what the cost consists of, exclusions, method adopted, why other methods are not applicable, cross-check, sensitivities, use in an audit.
+- **Before signing**: placeholders inside the tables also block the signature, and a change to any component drops it. The page warns when the linked client also has an audit engagement with the firm.
+- `smoke_test_valuation_plant.py` covers it with invented data.
+
 ## Signing
 
 - Only an Admin (the Managing Partner) signs or removes the signature.

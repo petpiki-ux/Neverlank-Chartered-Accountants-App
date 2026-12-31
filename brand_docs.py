@@ -119,6 +119,8 @@ def content_key(doc):
         import valuation_docs
         parts = [doc.reference, doc.valuation_date, doc.certificate_date, doc.currency, doc.area_ha, doc.low_value, doc.adopted_value,
                  doc.high_value] + [getattr(doc, f, None) for f in valuation_docs.TEXT_FIELDS]
+        if getattr(doc, "details_json", None):   # only plant valuations have it, so certificates signed before it existed keep their signature
+            parts.append(doc.details_json)
     elif cls == "CFValuationModel":
         parts = [doc.vm_number, doc.currency, doc.valuation_date, doc.name, hashlib.sha1((doc.data_json or "").encode("utf-8")).hexdigest()]
     else:

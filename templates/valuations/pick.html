@@ -12,7 +12,7 @@
   {% for key, t in templates.items() %}
   <div style="display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;{% if not loop.first %}border-top:1px solid #e3e8ee;{% endif %}">
     <div><strong>{{ t[0] }}</strong>
-      <span class="muted" style="display:block;font-size:12px;">{% if key == 'desktop' %}Particulars, the Low / Adopted / High table with per-hectare values, the market-approach reasoning, assumptions, certification and sources - ready to review.{% else %}The same layout with the standard closing wording; the particulars, figures and reasoning are left to complete.{% endif %}</span></div>
+      <span class="muted" style="display:block;font-size:12px;">{% if key == 'desktop' %}Particulars, the Low / Adopted / High table with per-hectare values, the market-approach reasoning, assumptions, certification and sources - ready to review.{% elif key == 'plant' %}For plant under construction or newly installed. Enter the components, or bring them in from a trial balance; the app works out the low, adopted and high values, the cost per unit of capacity and the sensitivities. Includes why other methods do not apply.{% else %}The same layout with the standard closing wording; the particulars, figures and reasoning are left to complete.{% endif %}</span></div>
     <a href="{{ url_for('valuations.new_certificate', template=key) }}" class="btn gold">Use this</a>
   </div>
   {% endfor %}

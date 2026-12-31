@@ -9,6 +9,18 @@
   {% endfor %}
   {% if ns.open %}</ul>{% endif %}
 {% endmacro %}
+{% macro extra(slot) %}
+  {% for s in extras if s.slot == slot %}
+    <h2 style="font-family:Georgia,serif;color:#0f2942;font-size:19px;border-bottom:2px solid #b8934a;padding-bottom:3px;margin:20px 0 10px;">{{ s.title }}</h2>
+    {% for p in s.paras %}<p style="margin:0 0 9px;">{{ rich(p) }}</p>{% endfor %}
+    {% if s.table %}{% set strong = (s.cells|length - 1) if s.table.total else s.table.mark %}
+    <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:9px;">
+      <thead><tr>{% for h in s.table.head %}<th style="background:#0f2942;color:#fff;padding:7px 10px;text-align:{{ 'right' if loop.index0 in s.table.numeric else 'left' }};">{{ h }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for row in s.cells %}{% set hl = loop.index0 == strong %}<tr{% if hl %} style="background:#fbf4e4;font-weight:bold;color:#0f2942;"{% endif %}>{% for c in row %}<td style="padding:7px 10px;border-bottom:1px solid {{ '#b8934a' if hl else '#e3e8ee' }};vertical-align:top;text-align:{{ 'right' if loop.index0 in s.table.numeric else 'left' }};">{{ rich(c) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table></div>{% endif %}
+    {% for p in s.after %}<p style="margin:0 0 9px;">{{ rich(p) }}</p>{% endfor %}
+  {% endfor %}
+{% endmacro %}
 {% block content %}
 <div class="page-header">
   <div>
@@ -28,6 +40,9 @@
 <div class="flash" style="background:#fff7e0;border-left:4px solid #b8923a;color:#5a4410;"><strong>{{ left|length }} [CONFIRM: ...] placeholder(s) still in the certificate</strong> - it cannot be signed until they are completed.{% if is_senior %} <a href="{{ url_for('valuations.edit_certificate', cert_id=cert.id) }}">Edit certificate</a>{% endif %}</div>
 {% endif %}
 
+{% if audit_client and not signed %}
+<div class="flash" style="background:#fff7e0;border-left:4px solid #b8923a;color:#5a4410;"><strong>This client also has an audit engagement with the firm.</strong> Before signing, consider whether the valuation is allowed under the independence rules, and make sure the certification says that the firm is the auditor.</div>
+{% endif %}
 <div class="card" style="padding:0;overflow:hidden;font-family:Calibri,Arial,sans-serif;font-size:14px;line-height:1.55;max-width:900px;">
   <div style="background:#0f2942;color:#fff;padding:16px 22px;border-bottom:4px solid #b8934a;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;">
     <div style="display:flex;gap:14px;align-items:center;">
@@ -40,7 +55,7 @@
   </div>
   <div style="padding:20px 24px;">
     <div style="display:flex;flex-wrap:wrap;background:#f6f8fb;border:1px solid #e3e8ee;margin-bottom:12px;">
-      {% for k, v in [('Certificate no.', cert.reference), ('Valuation date', long_date(cert.valuation_date)), ('Issued', long_date(cert.certificate_date)), ('Currency', prefix|trim)] %}
+      {% for k, v in [(lab.number, cert.reference), ('Valuation date', long_date(cert.valuation_date)), ('Issued', long_date(cert.certificate_date)), ('Currency', prefix|trim)] %}
       <div style="flex:1;min-width:130px;padding:8px 12px;border-right:1px solid #e3e8ee;"><div style="font-size:10px;color:#6b7684;font-weight:bold;letter-spacing:.05em;">{{ k|upper }}</div><div style="font-weight:bold;color:#0f2942;">{{ v }}</div></div>
       {% endfor %}
     </div>
@@ -51,25 +66,28 @@
     </div>
     {% if intro %}<p style="margin:0 0 8px;">{{ rich(intro) }}</p>{% endif %}
 
-    <h2 style="font-family:Georgia,serif;color:#0f2942;font-size:19px;border-bottom:2px solid #b8934a;padding-bottom:3px;margin:20px 0 10px;">Certificate particulars</h2>
+    <h2 style="font-family:Georgia,serif;color:#0f2942;font-size:19px;border-bottom:2px solid #b8934a;padding-bottom:3px;margin:20px 0 10px;">{{ lab.particulars }}</h2>
     <table style="width:100%;border-collapse:collapse;font-size:13.5px;">
       {% for k, parts in particulars %}<tr><th style="text-align:left;width:190px;background:#f6f8fb;color:#0f2942;border:1px solid #e3e8ee;padding:7px 10px;vertical-align:top;">{{ k }}</th><td style="border:1px solid #e3e8ee;padding:7px 10px;">{{ rich(parts) }}</td></tr>{% endfor %}
     </table>
 
-    <h2 style="font-family:Georgia,serif;color:#0f2942;font-size:19px;border-bottom:2px solid #b8934a;padding-bottom:3px;margin:20px 0 10px;">Valuation conclusion</h2>
+    <h2 style="font-family:Georgia,serif;color:#0f2942;font-size:19px;border-bottom:2px solid #b8934a;padding-bottom:3px;margin:20px 0 10px;">{{ lab.conclusion }}</h2>
     <p style="margin:0 0 10px;">{{ conclusion[0] }}{% if '[CONFIRM' in conclusion[1] %}<mark style="background:#ffec99;font-weight:600;">{{ conclusion[1] }}</mark>{% else %}<strong style="color:#0f2942;">{{ conclusion[1] }}</strong>{% endif %}{{ conclusion[2] }}</p>
-    {% if value_rows %}
+    {% if cert.adopted_value is not none %}
     <div style="display:flex;justify-content:flex-end;margin:10px 0;"><div style="background:#0f2942;color:#fff;padding:9px 16px;display:flex;gap:28px;align-items:center;"><strong>Adopted value</strong><strong style="color:#d4af6a;font-size:16px;">{{ money(cert, cert.adopted_value) }}</strong></div></div>
-    <table style="border-collapse:collapse;font-size:13.5px;min-width:60%;">
+    {% if value_rows %}<table style="border-collapse:collapse;font-size:13.5px;min-width:60%;">
       <thead><tr>{% for h in value_head %}<th style="background:#0f2942;color:#fff;padding:7px 12px;text-align:{{ 'left' if loop.first else 'right' }};">{{ h }}</th>{% endfor %}</tr></thead>
       <tbody>{% for row in value_rows %}<tr{% if row[0] == 'Adopted' %} style="background:#fbf4e4;font-weight:bold;border-top:1px solid #b8934a;border-bottom:1px solid #b8934a;"{% endif %}>
         {% for t in row %}<td style="padding:7px 12px;border-bottom:1px solid #e3e8ee;text-align:{{ 'left' if loop.first else 'right' }};{% if loop.first or row[0] == 'Adopted' %}color:#0f2942;font-weight:bold;{% endif %}">{{ t }}</td>{% endfor %}</tr>{% endfor %}</tbody>
-    </table>
+    </table>{% endif %}
     {% endif %}
     {% if range_note %}<p style="margin:8px 0;">{{ rich(range_note) }}</p>{% endif %}
 
-    {% if approach %}<h2 style="font-family:Georgia,serif;color:#0f2942;font-size:19px;border-bottom:2px solid #b8934a;padding-bottom:3px;margin:20px 0 10px;">Basis and approach</h2>{{ body(approach) }}{% endif %}
+    {{ extra('value') }}
+    {% if approach %}<h2 style="font-family:Georgia,serif;color:#0f2942;font-size:19px;border-bottom:2px solid #b8934a;padding-bottom:3px;margin:20px 0 10px;">{{ lab.approach }}</h2>{{ body(approach) }}{% endif %}
+    {{ extra('approach') }}
     {% if assumptions %}<h2 style="font-family:Georgia,serif;color:#0f2942;font-size:19px;border-bottom:2px solid #b8934a;padding-bottom:3px;margin:20px 0 10px;">Assumptions and limiting conditions</h2>{{ body(assumptions) }}{% endif %}
+    {{ extra('use') }}
 
     <h2 style="font-family:Georgia,serif;color:#0f2942;font-size:19px;border-bottom:2px solid #b8934a;padding-bottom:3px;margin:20px 0 10px;">Certification</h2>
     {{ body(certification) }}

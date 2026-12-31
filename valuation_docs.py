@@ -12,6 +12,8 @@ import re
 from datetime import date
 from xml.sax.saxutils import escape
 
+import valuation_plant as VP
+
 PLACEHOLDER_RE = re.compile(r"\[CONFIRM:[^\]]*\]")
 BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
 LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
@@ -21,7 +23,7 @@ CURRENCY_WORDS = {"USD": "United States dollars", "ZWG": "Zimbabwe Gold"}
 CURRENCIES = ["USD", "ZWG"]
 
 DEFAULT_TITLE = "Desktop Valuation Certificate"
-DEFAULT_SIGNATORY = "Petros Piki CA(Z), MSc, RPA, RTA, PSPA Program"
+DEFAULT_SIGNATORY = "Petros Piki CA(Z), MSc, RPA, RTA"
 DEFAULT_SIGNATORY_TITLE = "Managing Partner, Neverlank Chartered Accountants"
 
 # The text fields in reading order (used for the placeholder check and the signature fingerprint)
@@ -128,7 +130,11 @@ BLANK_TEMPLATE = {
     "sources_heading": "", "sources": "",
 }
 
+# Plant under construction or newly installed, on the cost approach (valuation_plant.py works out the figures from the components).
+PLANT_TEMPLATE = dict(VP.TEMPLATE, signatory_name=DEFAULT_SIGNATORY, signatory_title=DEFAULT_SIGNATORY_TITLE)
+
 TEMPLATES = {"desktop": ("Desktop Valuation Certificate - the Broxmen coal claim, Binga (US$1,000,000)", DESKTOP_TEMPLATE),
+             "plant": ("Plant and equipment - cost approach, component by component, net of input VAT", PLANT_TEMPLATE),
              "blank": ("Blank certificate - same layout, wording to complete", BLANK_TEMPLATE)}
 
 
@@ -137,8 +143,9 @@ TEMPLATES = {"desktop": ("Desktop Valuation Certificate - the Broxmen coal claim
 def unresolved(cert):
     """Every [CONFIRM: ...] placeholder still in the certificate, in order, without repeats."""
     seen, out = set(), []
-    for f in TEXT_FIELDS:
-        for m in PLACEHOLDER_RE.findall(getattr(cert, f, None) or ""):
+    details = VP.load(cert)
+    for text in [getattr(cert, f, None) for f in TEXT_FIELDS] + (VP.texts(details) if details else []):
+        for m in PLACEHOLDER_RE.findall(text or ""):
             if m not in seen:
                 seen.add(m)
                 out.append(m)
@@ -202,7 +209,10 @@ def has_figures(cert):
 
 def figures_problems(cert):
     """Why the figures cannot be used (low <= adopted <= high), or [] when they are fine."""
-    out = []
+    details = VP.load(cert)
+    out = VP.problems(details) if details else []
+    if out:
+        return out
     lo, mid, hi = cert.low_value, cert.adopted_value, cert.high_value
     if mid is None:
         out.append("Enter the adopted value.")
@@ -230,6 +240,8 @@ def conclusion_parts(cert):
 
 def value_table(cert):
     """Header and rows of the value table: Low / Adopted / High with the per-hectare column when an area is given."""
+    if is_report(cert):   # the component table already gives low / adopted / high
+        return [], []
     head = ["", f"Value ({prefix(cert).strip()})"]
     if cert.area_ha:
         head.append(f"Per hectare ({prefix(cert).strip()}, {cert.area_ha:,.0f} ha)")
@@ -244,8 +256,28 @@ def value_table(cert):
     return head, rows
 
 
+def is_report(cert):
+    """A plant valuation is a report rather than a one-page certificate, and its labels say so."""
+    return VP.load(cert) is not None
+
+
+def labels(cert):
+    """The wording that differs between a certificate and a report."""
+    if is_report(cert):
+        return {"particulars": "Instruction, purpose and basis", "number": "Report no.", "conclusion": "Opinion of value", "approach": "Method adopted: cost approach"}
+    return {"particulars": "Certificate particulars", "number": "Certificate no.", "conclusion": "Valuation conclusion", "approach": "Basis and approach"}
+
+
+def extra_sections(cert, slot=None):
+    """The component, method, cross-check and sensitivity sections of a plant valuation (none on an ordinary certificate)."""
+    details = VP.load(cert)
+    if not details or not has_figures(cert):
+        return []
+    return [s for s in VP.sections(cert, details, prefix(cert)) if slot is None or s["slot"] == slot]
+
+
 def particulars(cert):
-    rows = [("Certificate reference", cert.reference), ("Client / title holder", cert.client_name), ("Subject asset", cert.subject_asset),
+    rows = [("Report reference" if is_report(cert) else "Certificate reference", cert.reference), ("Client / title holder", cert.client_name), ("Subject asset", cert.subject_asset),
             ("Title reference", cert.title_reference), ("Asset stage", cert.asset_stage), ("Purpose", cert.purpose),
             ("Valuation date", long_date(cert.valuation_date)), ("Basis of value", cert.basis_of_value),
             ("Type of valuation", cert.valuation_type)]
@@ -342,17 +374,19 @@ def build_docx(cert, firm=None):
     from docx import Document
     from docx.enum.table import WD_TABLE_ALIGNMENT
     from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_COLOR_INDEX
+    from docx.oxml import OxmlElement
     from docx.shared import Inches, Mm, Pt
     import brand_docs as brand
 
     firm = firm or brand.firm_info()
+    lab = labels(cert)
     doc = Document()
     for s in doc.sections:
         s.page_width, s.page_height = Mm(210), Mm(297)
     brand.setup_document(doc, margins_in=0.85, base_size=10.5)
     brand.branded_footer(doc, firm, center=cert.reference or "")
     brand.letterhead_band(doc, cert.certificate_title or DEFAULT_TITLE, sub=banner(cert), number=cert.reference, firm=firm)
-    brand.meta_strip(doc, [("Certificate no.", cert.reference), ("Valuation date", long_date(cert.valuation_date)),
+    brand.meta_strip(doc, [(lab["number"], cert.reference), ("Valuation date", long_date(cert.valuation_date)),
                            ("Issued", long_date(cert.certificate_date)), ("Currency", prefix(cert).strip())])
     brand.party_block(doc, "Prepared for", cert.client_name, [cert.purpose] if (cert.purpose or "").strip() else [])
 
@@ -394,7 +428,7 @@ def build_docx(cert, firm=None):
         para(cert.intro, after=6)
 
     # particulars
-    h = brand.heading(doc, "Certificate particulars", level=1)
+    h = brand.heading(doc, lab["particulars"], level=1)
     rows = particulars(cert)
     width = brand.usable_width_in(doc)
     table = doc.add_table(rows=len(rows), cols=2)
@@ -419,7 +453,7 @@ def build_docx(cert, firm=None):
         r_.font.size = Pt(4)
 
     # conclusion
-    brand.heading(doc, "Valuation conclusion", level=1)
+    brand.heading(doc, lab["conclusion"], level=1)
     pre, strong, post = conclusion_parts(cert)
     p = doc.add_paragraph()
     brand._tight(p, before=0, after=8, line=1.12)
@@ -438,46 +472,85 @@ def build_docx(cert, firm=None):
         gap = doc.add_paragraph()
         brand._tight(gap, before=0, after=0, line=0.5)
         gap.paragraph_format.keep_with_next = True
-        t = doc.add_table(rows=1 + len(vrows), cols=len(head))
-        t.alignment = WD_TABLE_ALIGNMENT.CENTER
-        vw = [1.5, 2.0, width - 3.5] if len(head) == 3 else [1.8, width - 1.8]
-        brand._fixed_widths(t, vw)
-        _grid(t, vw)
-        for ci, text in enumerate(head):
-            brand._run(t.rows[0].cells[ci].paragraphs[0], text, size=9.5, bold=True, colour="FFFFFF")
-        for ri, row in enumerate(vrows, start=1):
-            adopted = row[0] == "Adopted"
-            for ci, text in enumerate(row):
-                cell = t.rows[ri].cells[ci]
-                brand._run(cell.paragraphs[0], text, size=10.5 if adopted else 10, bold=adopted or ci == 0,
-                           colour=brand.NAVY if (adopted or ci == 0) else brand.INK)
-                if adopted:
-                    brand.shade(cell, "FBF4E4")
-        brand.style_table(t, header_rows=1, numeric_from=1)
-        # style_table resets run colours of the header only; keep our weights on the body rows
-        for ri, row in enumerate(vrows, start=1):
-            for ci, text in enumerate(row):
-                for rr in t.rows[ri].cells[ci].paragraphs[0].runs:
-                    rr.font.size = Pt(10.5 if row[0] == "Adopted" else 10)
-                    rr.bold = (row[0] == "Adopted") or ci == 0
-        for ri, trow in enumerate(t.rows[:-1]):  # keep the panel, the gap and the table rows together
-            for cell in trow.cells:
-                for pp in cell.paragraphs:
-                    pp.paragraph_format.keep_with_next = True
+        if vrows:
+            t = doc.add_table(rows=1 + len(vrows), cols=len(head))
+            t.alignment = WD_TABLE_ALIGNMENT.CENTER
+            vw = [1.5, 2.0, width - 3.5] if len(head) == 3 else [1.8, width - 1.8]
+            brand._fixed_widths(t, vw)
+            _grid(t, vw)
+            for ci, text in enumerate(head):
+                brand._run(t.rows[0].cells[ci].paragraphs[0], text, size=9.5, bold=True, colour="FFFFFF")
+            for ri, row in enumerate(vrows, start=1):
+                adopted = row[0] == "Adopted"
+                for ci, text in enumerate(row):
+                    cell = t.rows[ri].cells[ci]
+                    brand._run(cell.paragraphs[0], text, size=10.5 if adopted else 10, bold=adopted or ci == 0,
+                               colour=brand.NAVY if (adopted or ci == 0) else brand.INK)
+                    if adopted:
+                        brand.shade(cell, "FBF4E4")
+            brand.style_table(t, header_rows=1, numeric_from=1)
+            # style_table resets run colours of the header only; keep our weights on the body rows
+            for ri, row in enumerate(vrows, start=1):
+                for ci, text in enumerate(row):
+                    for rr in t.rows[ri].cells[ci].paragraphs[0].runs:
+                        rr.font.size = Pt(10.5 if row[0] == "Adopted" else 10)
+                        rr.bold = (row[0] == "Adopted") or ci == 0
+            for ri, trow in enumerate(t.rows[:-1]):  # keep the panel, the gap and the table rows together
+                for cell in trow.cells:
+                    for pp in cell.paragraphs:
+                        pp.paragraph_format.keep_with_next = True
         sp = doc.add_paragraph()
         brand._tight(sp, after=4)
     if (cert.range_note or "").strip():
         para(cert.range_note, after=6)
 
+    def extra(slot):
+        for sec in extra_sections(cert, slot):
+            brand.heading(doc, sec["title"], level=1)
+            for t in sec["paras"]:
+                para(t, keep=bool(sec["table"]))
+            tb = sec["table"]
+            if tb:
+                t = doc.add_table(rows=1 + len(tb["rows"]), cols=len(tb["head"]))
+                ws = [width * w for w in tb["widths"]]
+                brand._fixed_widths(t, ws)
+                _grid(t, ws)
+                for ci, text in enumerate(tb["head"]):
+                    brand._run(t.rows[0].cells[ci].paragraphs[0], text, size=9, bold=True, colour="FFFFFF")
+                strong = (len(tb["rows"]) - 1) if tb["total"] else tb["mark"]
+                for ri, row in enumerate(tb["rows"]):
+                    for ci, text in enumerate(row):
+                        cell = t.rows[ri + 1].cells[ci]
+                        runs(cell.paragraphs[0], text, size=9.5, bold=ri == strong, colour=brand.NAVY if ri == strong else brand.INK)
+                        if ri == strong:
+                            brand.shade(cell, "FBF4E4")
+                brand.style_table(t, header_rows=1)
+                for ri, trow in enumerate(t.rows):
+                    trow._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+                    for ci, cell in enumerate(trow.cells):
+                        for pp in cell.paragraphs:
+                            if ci in tb["numeric"]:
+                                pp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                            if len(t.rows) <= 12 and ri < len(t.rows) - 1:   # a short table stays on one page
+                                pp.paragraph_format.keep_with_next = True
+                gap = doc.add_paragraph()
+                brand._tight(gap, after=2)
+            for t in sec["after"]:
+                para(t)
+
+    extra("value")
+
     # approach
     if (cert.approach or "").strip():
-        brand.heading(doc, "Basis and approach", level=1)
+        brand.heading(doc, lab["approach"], level=1)
         body(cert.approach)
+    extra("approach")
 
     # assumptions
     if (cert.assumptions or "").strip():
         brand.heading(doc, "Assumptions and limiting conditions", level=1)
         body(cert.assumptions)
+    extra("use")
 
     # certification
     brand.heading(doc, "Certification", level=1)
@@ -538,6 +611,7 @@ def build_pdf(cert, firm=None):
     import brand_docs as brand
 
     firm = firm or brand.firm_info()
+    lab = labels(cert)
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=12 * mm, bottomMargin=20 * mm,
                             title=f"{cert.certificate_title} {cert.reference}", author=firm.get("name", ""))
@@ -584,7 +658,7 @@ def build_pdf(cert, firm=None):
 
     story = [brand.pdf_letterhead(width, cert.certificate_title or DEFAULT_TITLE, number=cert.reference, sub=banner(cert), firm=firm),
              Spacer(1, 4 * mm),
-             brand.pdf_meta_strip(width, [("Certificate no.", cert.reference), ("Valuation date", long_date(cert.valuation_date)),
+             brand.pdf_meta_strip(width, [(lab["number"], cert.reference), ("Valuation date", long_date(cert.valuation_date)),
                                           ("Issued", long_date(cert.certificate_date)), ("Currency", prefix(cert).strip())]),
              Spacer(1, 3 * mm)]
 
@@ -601,7 +675,7 @@ def build_pdf(cert, firm=None):
         story.append(Paragraph(fmt(cert.intro), base))
 
     # particulars
-    story += head("Certificate particulars")
+    story += head(lab["particulars"])
     prow = [[Paragraph(f"<b>{escape(k)}</b>", ParagraphStyle("pk", parent=base, fontSize=9, textColor=col(brand.NAVY), spaceAfter=0)),
              Paragraph(fmt(v), ParagraphStyle("pv", parent=base, fontSize=9.3, spaceAfter=0))] for k, v in particulars(cert)]
     pt = Table(prow, colWidths=[42 * mm, width - 42 * mm])
@@ -612,12 +686,13 @@ def build_pdf(cert, firm=None):
     story.append(pt)
 
     # conclusion
-    story += head("Valuation conclusion")
+    story += head(lab["conclusion"])
     pre, strong, post = conclusion_parts(cert)
     strong_html = f"<font color='#c0392b'><b>{escape(strong)}</b></font>" if PLACEHOLDER_RE.search(strong) else f"<b><font color='#{brand.NAVY}'>{escape(strong)}</font></b>"
     story.append(Paragraph(escape(pre) + strong_html + escape(post), base))
     if has_figures(cert):
         vh, vr = value_table(cert)
+        vh, vr = (vh, vr) if vr else (["", ""], [])   # (vt is only printed when there are rows)
         data = [[Paragraph(f"<b>{escape(h)}</b>", ParagraphStyle("vth", parent=base, textColor=colors.white, fontSize=8.8, spaceAfter=0,
                                                                  alignment=0 if i == 0 else 2)) for i, h in enumerate(vh)]]
         adopted_row = None
@@ -642,14 +717,45 @@ def build_pdf(cert, firm=None):
                                   ParagraphStyle("tp2", parent=base, alignment=2, spaceAfter=0))]], colWidths=[40 * mm, 48 * mm], hAlign="RIGHT")
         total.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), col(brand.NAVY)), ("TOPPADDING", (0, 0), (-1, -1), 7),
                                    ("BOTTOMPADDING", (0, 0), (-1, -1), 7), ("LEFTPADDING", (0, 0), (-1, -1), 9), ("RIGHTPADDING", (0, 0), (-1, -1), 9)]))
-        story += [total, Spacer(1, 3 * mm), vt, Spacer(1, 3 * mm)]
+        story += [total, Spacer(1, 3 * mm)] + ([vt, Spacer(1, 3 * mm)] if vr else [])
     if (cert.range_note or "").strip():
         story.append(Paragraph(fmt(cert.range_note), base))
 
+    def extra(slot):
+        out = []
+        for sec in extra_sections(cert, slot):
+            part = head(sec["title"]) + [Paragraph(fmt(t), base) for t in sec["paras"]]
+            tb = sec["table"]
+            if tb:
+                strong = (len(tb["rows"]) - 1) if tb["total"] else tb["mark"]
+                cell = lambda t, ci, colour, bold=False: Paragraph(fmt(t, bold), ParagraphStyle(
+                    "xt", parent=base, fontSize=8.8, leading=11.6, spaceAfter=0, alignment=2 if ci in tb["numeric"] else 0, textColor=colour))
+                data = [[cell(t, ci, colors.white, True) for ci, t in enumerate(tb["head"])]]
+                data += [[cell(t, ci, col(brand.NAVY if ri == strong else brand.INK), ri == strong) for ci, t in enumerate(row)]
+                         for ri, row in enumerate(tb["rows"])]
+                xt = Table(data, colWidths=[width * w for w in tb["widths"]], repeatRows=1)
+                st = [("BACKGROUND", (0, 0), (-1, 0), col(brand.NAVY)), ("LINEBELOW", (0, 1), (-1, -1), 0.5, col(brand.LINE)),
+                      ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4), ("VALIGN", (0, 0), (-1, -1), "TOP")]
+                if strong is not None:
+                    st += [("BACKGROUND", (0, strong + 1), (-1, strong + 1), col("FBF4E4")),
+                           ("LINEABOVE", (0, strong + 1), (-1, strong + 1), 0.8, col(brand.GOLD)),
+                           ("LINEBELOW", (0, strong + 1), (-1, strong + 1), 0.8, col(brand.GOLD))]
+                xt.setStyle(TableStyle(st))
+                part += [xt, Spacer(1, 3 * mm)]
+            if tb and len(tb["rows"]) > 12:   # too long to hold together: let it run over the page with its heading row repeated
+                out += part
+            else:
+                out.append(KeepTogether(part))
+            out += [Paragraph(fmt(t), base) for t in sec["after"]]
+        return out
+
+    story += extra("value")
     if (cert.approach or "").strip():
-        story += head("Basis and approach") + body(cert.approach)
+        story += head(lab["approach"]) + body(cert.approach)
+    story += extra("approach")
     if (cert.assumptions or "").strip():
         story += head("Assumptions and limiting conditions") + body(cert.assumptions)
+    story += extra("use")
 
     # certification, kept together with the signature
     cert_block = head("Certification")
