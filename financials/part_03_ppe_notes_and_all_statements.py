@@ -789,8 +789,8 @@ def _route_owner_loan_journals(lines, adjustments):
 
 
 def build_all_statements(lines, adjustments=None, reporting_framework="full_ifrs", cash_flow_method="indirect",
-                          ppe_movement=None, ppe_policy_text=None, whole_numbers=False, asset_models=None):
-    """`asset_models`: the preparer's choice of measurement model per asset line ({"ppe": "cost"|"revaluation"|"", "intangible_assets": ...}); blank
+                          ppe_movement=None, ppe_policy_text=None, whole_numbers=False, asset_models=None, ppe_credit=0.0):
+    """`ppe_credit`: property, plant and equipment acquired in the year on credit, kept out of the cash flow (see build_cash_flow). `asset_models`: the preparer's choice of measurement model per asset line ({"ppe": "cost"|"revaluation"|"", "intangible_assets": ...}); blank
     means it is worked out from the journals (asset_measurement_models). `adjustments`, when given (a TrialBalance's .adjustments), are applied
     on top of the preliminary trial balance's totals before the statements
     are built - see apply_adjustments() above. Leave it out (the default)
@@ -831,6 +831,7 @@ def build_all_statements(lines, adjustments=None, reporting_framework="full_ifrs
     noncash = dict(revaluation_noncash(adjustments) or {})
     res_excl = reserve_journal_not_cash(adjustments)
     noncash["reserve_excluded"] = whole(res_excl) if whole_numbers else res_excl
+    noncash["ppe_credit"] = whole(ppe_credit or 0.0) if whole_numbers else (ppe_credit or 0.0)
     cf = build_cash_flow(totals, pl, method=cash_flow_method, noncash=noncash)
     models = asset_measurement_models(adjustments, asset_models, ppe_movement, ppe_policy_text)
     if reporting_framework in ("full_ifrs", "ifrs_for_smes"):

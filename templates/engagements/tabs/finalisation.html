@@ -584,6 +584,18 @@
       <button type="submit" class="btn small secondary">Discard typed figures and use the automatic comparative</button>
     </form>
     {% endif %}
+    <details style="margin:0 0 10px;"{% if statements.cf.ppe_credit %} open{% endif %}>
+      <summary style="cursor:pointer;font-size:13px;"><strong>Assets acquired on credit (not a cash flow)</strong></summary>
+      <form method="post" action="{{ url_for('engagements.save_ppe_on_credit', engagement_id=engagement.id) }}" style="margin:6px 0 0;">
+        <p class="muted" style="font-size:12px;margin:0 0 6px;">Property, plant and equipment added in the year that the client had not paid for in cash by the year end: still owed to the supplier, or paid for by a related party and owed to them. IAS 7.43 keeps it out of the cash flow, so it is taken off both the investing outflow and the increase in trade and other payables. Closing cash does not change and no journal is posted.{% if not engagement.prior_year_first_year %} For the comparative year, type the corrected figures in the prior-year column below, or tick "first year of business" above to have it worked out here.{% endif %}</p>
+        <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
+          <label style="margin:0;">Acquired on credit, {{ cfy[0] }}<br><input type="text" inputmode="decimal" name="ppe_credit_current" value="{{ '%.2f'|plainfmt(financial_statements.ppe_credit_current) if financial_statements and financial_statements.ppe_credit_current else '' }}" style="width:160px;margin:0;"></label>
+          <label style="margin:0;">Paid against it in the year<br><input type="text" inputmode="decimal" name="ppe_credit_paid" value="{{ '%.2f'|plainfmt(financial_statements.ppe_credit_paid) if financial_statements and financial_statements.ppe_credit_paid else '' }}" style="width:160px;margin:0;"></label>
+          {% if engagement.prior_year_first_year %}<label style="margin:0;">Acquired on credit, {{ cfy[1] }}<br><input type="text" inputmode="decimal" name="ppe_credit_prior" value="{{ '%.2f'|plainfmt(financial_statements.ppe_credit_prior) if financial_statements and financial_statements.ppe_credit_prior else '' }}" style="width:160px;margin:0;"></label>{% endif %}
+          <button type="submit" class="btn small gold" style="margin:0;">Save</button>
+        </div>
+      </form>
+    </details>
     {% macro cfline(label, cur, pri, bold=False, note='', memo=False) %}
     <tr{% if memo %} class="muted"{% endif %}><td>{% if bold %}<strong>{{ label }}</strong>{% else %}{{ label }}{% endif %}</td><td>{{ note or '' }}</td>
       <td class="text-right">{% if bold %}<strong>{{ '%.0f'|format(cur) }}</strong>{% else %}{{ '%.0f'|format(cur) }}{% endif %}</td>
@@ -620,6 +632,7 @@
         {{ cfline('Cash at end of year (per trial balance)', statements.cf.cash_close_actual, cfp.cash_close_actual) }}
       </tbody>
     </table>
+    {% if ppe_credit_text %}<p>{{ ppe_credit_text }}</p>{% endif %}
     {% set nil_rows = [] %}
     {% for r in statements.cf.operating_rows + statements.cf.investing_rows + statements.cf.financing_rows %}{% if r.nil and not r.memo or r.nil and r.dep_merged %}{% set _ = nil_rows.append(r) %}{% endif %}{% endfor %}
     {% if nil_rows %}

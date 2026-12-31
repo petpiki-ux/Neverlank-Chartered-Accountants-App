@@ -192,7 +192,7 @@ def view_engagement(engagement_id):
             trial_balance.lines, trial_balance.adjustments,
             reporting_framework=engagement.reporting_framework, cash_flow_method=engagement.cash_flow_method,
             ppe_movement=ppe_movement, ppe_policy_text=ppe_policy_text, whole_numbers=True,
-            asset_models=_asset_model_overrides(engagement_id),
+            asset_models=_asset_model_overrides(engagement_id), ppe_credit=_ppe_on_credit(engagement_id),
         )
         if trial_balance and trial_balance.lines else None
     )
@@ -655,6 +655,9 @@ def view_engagement(engagement_id):
         default_basis_of_preparation=fin.default_basis_of_preparation(engagement.reporting_framework, (statements or {}).get("asset_models"), engagement.period_start, engagement.period_end),
         asset_model_choices=(("", "Work it out from the journals"), ("cost", "Cost model"), ("revaluation", "Revaluation model")),
         default_closing_notes=_closing_note_defaults(engagement, statements),
+        ppe_credit_text=fin.ppe_credit_sentence(getattr(engagement.financial_statements, "ppe_credit_current", 0.0), getattr(engagement.financial_statements, "ppe_credit_paid", 0.0),
+                                                engagement.client.reporting_currency or "USD",
+                                                getattr(engagement.financial_statements, "ppe_credit_prior", 0.0) if (statements["cf"].get("prior") or {}).get("auto") else 0.0) if statements else "",
         note_blocks=__import__("related_party_note").parse_blocks,
         cash_flow_methods=CASH_FLOW_METHODS,
         cash_flow_method_labels=CASH_FLOW_METHOD_LABELS,

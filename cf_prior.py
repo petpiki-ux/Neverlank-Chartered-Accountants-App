@@ -183,7 +183,8 @@ def first_year_lines(statements, engagement):
     if not totals:
         return []
     py = {code: {"current": v.get("prior", 0.0) or 0.0, "prior": 0.0} for code, v in totals.items()}
-    cf = fin.build_cash_flow(py, fin.build_income_statement(py), engagement.cash_flow_method or "indirect")
+    credit = getattr(getattr(engagement, "financial_statements", None), "ppe_credit_prior", None) or 0.0
+    cf = fin.build_cash_flow(py, fin.build_income_statement(py), engagement.cash_flow_method or "indirect", noncash={"ppe_credit": fin.whole(credit)})
     out = []
     for sec, key in (("operating", "operating_rows"), ("investing", "investing_rows"), ("financing", "financing_rows")):
         for r in cf[key]:

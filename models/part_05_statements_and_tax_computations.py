@@ -14,6 +14,10 @@ class FinancialStatements(db.Model):
     # revaluation means the revaluation model), "cost" or "revaluation" = as the preparer says. Drives the accounting policies and the basis of preparation.
     ppe_model = db.Column(db.String(20))
     intangible_model = db.Column(db.String(20))
+    # Property, plant and equipment acquired on credit (unpaid at the year end, or paid for by another party): not a cash flow (IAS 7.43).
+    ppe_credit_current = db.Column(db.Float)
+    ppe_credit_paid = db.Column(db.Float)       # paid in cash this year against such balances: a real investing outflow
+    ppe_credit_prior = db.Column(db.Float)      # used when the prior year was the first year and its cash flow is worked out automatically
     # Notes to the Financial Statements - free text, editable in-app (unlike
     # the figures throughout the statements themselves, which are always
     # computed live from the adjusted TrialBalance via financials.py and are

@@ -26,8 +26,13 @@ def build_cash_flow(totals, pl, method="indirect", noncash=None):
     nc_assets = {c: float(v or 0.0) for c, v in (noncash.get("assets") or {}).items() if c != "ppe"}
     nc_pl = float(noncash.get("pl") or 0.0)        # the revaluation's gain (loss) in profit or loss: not cash, so taken back out of operating cash flow
 
+    # Property, plant and equipment bought on credit and still unpaid (or paid for by someone else and owed to them): no cash left the entity, so
+    # IAS 7.43 keeps it out of the cash flow. It is taken out of the investing outflow and out of the movement in payables by the same amount,
+    # so closing cash is unchanged.
+    credit_ppe = float(noncash.get("ppe_credit") or 0.0)
+
     def move(code):
-        return t[code]["current"] - t[code]["prior"]
+        return t[code]["current"] - t[code]["prior"] - (credit_ppe if code in ("ppe", "trade_payables") else 0.0)
 
     dep = t["depreciation_amortisation"]["current"]
     prov_move = move("long_term_provisions")
@@ -158,7 +163,21 @@ def build_cash_flow(totals, pl, method="indirect", noncash=None):
         "cash_open": cash_open, "cash_close_computed": cash_close_computed,
         "cash_close_actual": cash_close_actual,
         "variance": cash_close_actual - cash_close_computed,
+        "ppe_credit": credit_ppe,
     }
+
+
+def ppe_credit_sentence(acquired, paid=0.0, currency="USD", prior=0.0):
+    """The disclosure under the statement of cash flows for assets acquired on credit (IAS 7.43), or "" when there were none."""
+    acquired, paid, prior = (whole(x or 0.0) for x in (acquired, paid, prior))
+    out = []
+    if acquired >= 1 or prior >= 1:
+        figures = f"{currency} {acquired:,.0f}" + (f" (prior year: {currency} {prior:,.0f})" if prior >= 1 else "")
+        out.append(f"Property, plant and equipment of {figures} was acquired through amounts payable. This is a non-cash transaction and is excluded from "
+                   "the statement of cash flows.")
+    if paid >= 1:
+        out.append(f"Payments of {currency} {paid:,.0f} made against these balances in the year are included in investing activities.")
+    return " ".join(out)
 
 
 def diagnose_cash_flow_variance(lines, adjustments, totals, equity, cf, whole_numbers=False):
