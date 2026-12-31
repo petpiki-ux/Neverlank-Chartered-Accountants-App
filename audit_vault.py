@@ -20,6 +20,7 @@ from models import (AuditDelivery, AuditEvidence, AuditIssue, AuditIssueEvidence
                     ISSUE_KINDS, ISSUE_STATUSES, REQUEST_STATUSES, DEFAULT_FORBIDDEN_WORDING, ISSUE_KIND_LABELS, ISSUE_STATUS_LABELS,
                     REQUEST_STATUS_LABELS)
 import audit_vault_service as svc
+import ocr_reader
 
 audit_vault_bp = Blueprint("audit_vault", __name__, url_prefix="/engagements/<int:engagement_id>/audit-vault")
 
@@ -76,7 +77,8 @@ def home(engagement_id):
             query = query.filter(AuditEvidence.supplied_by.ilike(f"%{sup}%"))
         ctx.update(docs=query.order_by(AuditEvidence.ref_no).all(), f_category=cat, f_supplied=sup,
                    unreadable=AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id,
-                                                          AuditEvidence.text_status.in_(["no_text_found", "error", "unsupported_format", "not_configured"])).count())
+                                                          AuditEvidence.text_status.in_(["no_text_found", "error", "unsupported_format", "not_configured"])).count(),
+                   scan_reader=ocr_reader.status_summary())
     elif tab == "bulk":
         ctx["pending"] = AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id, AuditEvidence.text_status == "pending").count()
     elif tab == "search":
@@ -151,7 +153,8 @@ def evidence_detail(engagement_id, evidence_id):
              .filter(AuditIssueEvidence.evidence_id == ev.id, AuditIssue.engagement_id == eng.id).all())
     same = AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id, AuditEvidence.sha256 == ev.sha256, AuditEvidence.id != ev.id).all()
     return render_template("audit_vault/evidence.html", engagement=eng, ev=ev, links=links, same=same, categories=EVIDENCE_CATEGORIES,
-                           deliveries=AuditDelivery.query.filter_by(engagement_id=eng.id).order_by(AuditDelivery.seq).all(), kind_labels=ISSUE_KIND_LABELS)
+                           deliveries=AuditDelivery.query.filter_by(engagement_id=eng.id).order_by(AuditDelivery.seq).all(), kind_labels=ISSUE_KIND_LABELS,
+                           scan_reader=ocr_reader.status_summary())
 
 
 @audit_vault_bp.route("/evidence/<int:evidence_id>/update", methods=["POST"])
@@ -328,6 +331,7 @@ def export(engagement_id, kind):
 MAX_BULK_FILE = 1024 * 1024 * 1024
 _READ_SLOTS = threading.Semaphore(2)          # at most two documents are read in the background at once
 SKIP_NAMES = {"thumbs.db", ".ds_store", "desktop.ini"}
+UNREAD_STATUSES = ["pending", "error", "no_text_found", "unsupported_format", "not_configured"]   # waiting, failed, or a scan that was not read
 
 
 def _incoming_dir():
@@ -438,8 +442,21 @@ def bulk_chunk(engagement_id):
 def bulk_read_pending(engagement_id):
     """Read (again) every document still waiting to be read - after a restart, or for ones that failed."""
     eng = _engagement(engagement_id)
-    ids = [e.id for e in AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id, AuditEvidence.text_status.in_(["pending", "error"])).all()]
+    ids = [e.id for e in AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id, AuditEvidence.text_status.in_(UNREAD_STATUSES)).all()]
     if ids:
-        _read_in_background(current_app._get_current_object(), ids, os.path.join(current_app.config["UPLOAD_FOLDER"], "audit_vault"), False)
-    flash(f"Reading {len(ids)} document(s) in the background; refresh in a few minutes." if ids else "Nothing is waiting to be read.", "success")
+        _read_in_background(current_app._get_current_object(), ids, os.path.join(current_app.config["UPLOAD_FOLDER"], "audit_vault"), True)
+    flash(f"Reading {len(ids)} document(s) in the background, scanned pages included; refresh in a few minutes." if ids else "Nothing is waiting to be read.", "success")
     return _back(eng)
+
+
+@audit_vault_bp.route("/evidence/<int:evidence_id>/reread", methods=["POST"])
+@login_required
+def evidence_reread(engagement_id, evidence_id):
+    """Read this one document again, scanned pages included (a poor reading, a failed one, or a file filed before scans were read)."""
+    eng = _engagement(engagement_id)
+    ev = _evidence(eng, evidence_id)
+    ev.text_status = "pending"
+    db.session.commit()
+    _read_in_background(current_app._get_current_object(), [ev.id], os.path.join(current_app.config["UPLOAD_FOLDER"], "audit_vault"), True)
+    flash(f"{ev.ref_no} is being read again, scanned pages included; refresh this page in a minute.", "success")
+    return redirect(url_for("audit_vault.evidence_detail", engagement_id=eng.id, evidence_id=ev.id))

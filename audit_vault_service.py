@@ -46,11 +46,18 @@ def clean_filename(name):
 
 
 # --------------------------------------------------------------------------------------------------------------- reading a file
+SCAN_LABEL = " (read from picture)"
+MIN_PAGE_CHARS = 40             # a PDF page with fewer letters/digits than this is treated as a picture of a page and read as a scan
+SCANNED_EXTENSIONS = ("png", "jpg", "jpeg")
+
+
 def read_units(path, ext, allow_scan=True):
     """[(unit_label, text)], status, page_count, method. A PDF is read page by page so a search result can cite the page; a workbook sheet
-    by sheet; a Word or text file as one unit. A file with no text of its own (a scan) is passed to the scan reader when allowed."""
+    by sheet; a Word or text file as one unit. A PDF page with no text of its own (a scanned page) and a JPG/PNG are passed to the scan
+    reader when allowed; text read that way is labelled 'p.3 (read from picture)' so nobody mistakes it for the file's own text."""
     ext = (ext or "").lower()
     units, status, pages, method = [], "unsupported_format", None, None
+    blank_pages = []
     try:
         if ext == "pdf":
             import pdfplumber
@@ -58,10 +65,16 @@ def read_units(path, ext, allow_scan=True):
                 pages = len(pdf.pages)
                 for i, page in enumerate(pdf.pages, start=1):
                     t = (page.extract_text() or "").strip()
-                    if t:
+                    if len(re.sub(r"\s+", "", t)) >= MIN_PAGE_CHARS:
                         units.append((f"p.{i}", t[:MAX_UNIT_CHARS]))
+                    else:
+                        blank_pages.append(i)
+                        if t:                                  # a stamp or page number: keep it, the page may still be read below
+                            units.append((f"p.{i}", t[:MAX_UNIT_CHARS]))
             status = "extracted" if units else "no_text_found"
             method = "text" if units else None
+        elif ext in SCANNED_EXTENSIONS:
+            pages, status = 1, "no_text_found"
         elif ext == "docx":
             import file_text_extraction as fte
             t, status, pages = fte.extract_docx_text(path)
@@ -103,15 +116,39 @@ def read_units(path, ext, allow_scan=True):
                 status = "no_text_found"
     except Exception:
         units, status = [], "error"
-    if not units and allow_scan and status in ("no_text_found",) and ext in ("pdf", "png", "jpg", "jpeg"):
-        try:
-            import ocr_reader
+    if not allow_scan:
+        return units, status, pages, method
+    try:
+        import ocr_reader
+        if ext == "pdf" and blank_pages and status in ("extracted", "no_text_found"):
+            r = ocr_reader.read_pages(path, blank_pages)
+            if r["pages"]:
+                by_page = {int(u[0].split(".")[1].split()[0]): k for k, u in enumerate(units) if u[0].startswith("p.")}
+                for n, txt in sorted(r["pages"].items()):
+                    k = by_page.get(n)
+                    if k is not None:                          # keep the stamp text that was there, then the reading of the picture
+                        units[k] = (f"p.{n}", (units[k][1] + "\n" + txt)[:MAX_UNIT_CHARS])
+                        units[k] = (f"p.{n}{SCAN_LABEL}", units[k][1])
+                    else:
+                        units.append((f"p.{n}{SCAN_LABEL}", txt[:MAX_UNIT_CHARS]))
+                units.sort(key=lambda u: int(u[0].split(".")[1].split()[0]) if u[0].startswith("p.") else 10 ** 9)
+                if r["skipped"]:
+                    units.append(("note", f"[{len(r['skipped'])} scanned page(s) were not read because a document is read up to "
+                                          f"{ocr_reader.MAX_PAGES} scanned pages at a time: pages {', '.join(str(n) for n in r['skipped'][:30])}.]"))
+                return units, "extracted", pages, ("mixed" if method == "text" else r["method"])
+            if units:                                          # the file has text on some pages but the blank ones could not be read
+                units.append(("note", f"[{len(blank_pages)} page(s) have no text of their own and could not be read as pictures "
+                                      f"({(r['error'] or r['status']).replace('_', ' ')}); use Read again once the scan reader is working.]"))
+            else:
+                status = r["status"] if r["status"] in ("not_configured", "error", "no_text_found") else status
+        elif ext in SCANNED_EXTENSIONS:
             text, st, pg, how = ocr_reader.extract_text(path, ext, allow_scan=True)
             if st == "extracted" and text.strip():
-                return [("scan (read from picture)", text[:MAX_UNIT_CHARS * 3])], "extracted", pg or pages, how
-            status = st if st in ("not_configured", "error") else status
-        except Exception:
-            pass
+                text = re.sub(r"===\s*Page\s*\d+\s*===\s*", "", text).strip()
+                return [("scan" + SCAN_LABEL, text[:MAX_UNIT_CHARS * 3])], "extracted", pg or pages, how
+            status = st if st in ("not_configured", "error", "no_text_found") else status
+    except Exception:
+        pass
     return units, status, pages, method
 
 
@@ -148,7 +185,7 @@ def find_duplicate(engagement_id, sha):
 
 
 def file_document(engagement, source_path, original_filename=None, *, upload_dir, supplied_by=None, date_received=None, doc_date=None,
-                  category="Other", title=None, notes=None, delivery_id=None, is_report=False, user_id=None, allow_scan=False, move=False,
+                  category="Other", title=None, notes=None, delivery_id=None, is_report=False, user_id=None, allow_scan=True, move=False,
                   defer_text=False):
     """File one document under the engagement. An exact duplicate (same SHA-256) is NOT filed again: the existing item is returned with
     status 'duplicate', and nothing is changed. Returns Filed."""
@@ -179,7 +216,7 @@ def file_document(engagement, source_path, original_filename=None, *, upload_dir
     return Filed("filed", ev, "")
 
 
-def read_pending(evidence_id, upload_dir, allow_scan=False):
+def read_pending(evidence_id, upload_dir, allow_scan=True):
     """Read the pages of a document filed with defer_text (or one whose reading failed) and store the text. Safe to run again."""
     ev = db.session.get(AuditEvidence, evidence_id)
     if ev is None:

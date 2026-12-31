@@ -151,20 +151,27 @@ def _client():
     return anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"), timeout=REQUEST_TIMEOUT)
 
 
-def _read_with_claude(images):
-    """(text, error). Pages go in batches so one long scan is several modest requests."""
+def _read_with_claude(images, numbers=None):
+    """(text, error). Pages go in batches so one long scan is several modest requests. `numbers` are the real page numbers of
+    `images` when only some pages of a document are being read (so the '=== Page N ===' markers carry the real page)."""
     texts = []
     try:
         client = _client()
         for start in range(0, len(images), PAGES_PER_REQUEST):
             batch = images[start:start + PAGES_PER_REQUEST]
+            if numbers:
+                nums = numbers[start:start + len(batch)]
             content = []
             for img in batch:
                 content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                                             "data": base64.b64encode(_jpeg_bytes(img)).decode("ascii")}})
             first = start + 1
             last = start + len(batch)
-            content.append({"type": "text", "text": f"Copy out the text of the page image(s) above, which are pages {first} to {last} of the document."})
+            if numbers:
+                content.append({"type": "text", "text": "Copy out the text of the page image(s) above, which are pages "
+                                + ", ".join(str(n) for n in nums) + " of the document, in that order."})
+            else:
+                content.append({"type": "text", "text": f"Copy out the text of the page image(s) above, which are pages {first} to {last} of the document."})
             resp = client.messages.create(model=DEFAULT_MODEL, max_tokens=8000, system=TRANSCRIBE_SYSTEM,
                                           messages=[{"role": "user", "content": content}])
             got = "".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", None) == "text").strip()
@@ -223,6 +230,68 @@ def read_file(filepath, max_pages=None):
     else:
         out["status"] = "no_text_found"
         out["error"] = err
+    return out
+
+
+def read_pages(filepath, page_numbers, max_pages=None):
+    """Read only the given pages (1-based) of a PDF - the pages that had no text of their own. Returns
+    {"pages": {page_no: text}, "method": 'tesseract'/'claude'/None, "status": 'extracted'/'no_text_found'/'not_configured'/'error',
+     "error": str or None, "skipped": [page numbers not read because of the per-document limit]}."""
+    max_pages = max_pages or MAX_PAGES
+    out = {"pages": {}, "method": None, "status": "error", "error": None, "skipped": []}
+    engine = engine_to_use()
+    if engine is None:
+        out["status"] = "not_configured"
+        out["error"] = ("Reading scans is switched off (OCR_ENGINE=off)." if engine_setting() == "off" else
+                        "No scan reader is set up: add ANTHROPIC_API_KEY on Render so scans can be read.")
+        return out
+    wanted = sorted({int(n) for n in page_numbers if int(n) >= 1})
+    out["skipped"] = wanted[max_pages:]
+    wanted = wanted[:max_pages]
+    images, nums = [], []
+    try:
+        import pdfplumber
+        with pdfplumber.open(filepath) as pdf:
+            for n in wanted:
+                if n <= len(pdf.pages):
+                    images.append(_prepare(pdf.pages[n - 1].to_image(resolution=RENDER_DPI).original))
+                    nums.append(n)
+    except Exception:
+        images = []
+    if not images:
+        out["error"] = "The pages could not be opened."
+        return out
+    method, err = engine, None
+    got = {}
+    if engine == "tesseract":
+        for n, img in zip(nums, images):
+            txt, ok = _read_with_tesseract([img])
+            txt = re.sub(r"===\s*Page\s*1\s*===", "", txt).replace("[blank page]", "").strip()
+            if ok and txt:
+                got[n] = txt
+        if not got and claude_available() and engine_setting() == "auto":
+            engine = method = "claude"
+    if engine == "claude":
+        text, err = _read_with_claude(images, nums)
+        parts = re.split(r"===\s*Page\s*(\d+)\s*===", text)
+        if len(parts) >= 3:
+            for i in range(1, len(parts) - 1, 2):
+                try:
+                    n = int(parts[i])
+                except ValueError:
+                    continue
+                body = parts[i + 1].replace("[blank page]", "").strip()
+                if _has_content(body) and n in nums:
+                    got[n] = body
+        elif _has_content(text):
+            got[nums[0]] = text.strip()          # no markers: keep the reading rather than lose it
+    out["method"], out["pages"] = method, got
+    if got:
+        out["status"] = "extracted"
+    elif err:
+        out["status"], out["error"] = "error", err
+    else:
+        out["status"] = "no_text_found"
     return out
 
 

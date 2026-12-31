@@ -1268,23 +1268,32 @@ def import_draft(engagement_id):
         ext = upload.filename.rsplit(".", 1)[-1].lower() if "." in upload.filename else ""
         if ext in ("txt", "md"):
             text = upload.read().decode("utf-8", errors="ignore")
-        elif ext in ("docx", "pdf"):
+        elif ext in ("docx", "pdf", "jpg", "jpeg", "png"):
             import tempfile
             import file_text_extraction
             with tempfile.NamedTemporaryFile(suffix="." + ext, delete=False) as tmp:
                 upload.save(tmp.name)
+            read_from_scan = False
             try:
-                text, status, _pages = file_text_extraction.extract_text_for_file(tmp.name, ext)
+                if ext == "docx":
+                    text, status, _pages = file_text_extraction.extract_text_for_file(tmp.name, ext)
+                else:   # a PDF with its own text is read directly; a scanned PDF or a photo is read as a scan (ocr_reader.py)
+                    import ocr_reader
+                    text, status, _pages, method = ocr_reader.extract_text(tmp.name, ext, allow_scan=True)
+                    read_from_scan = method in ("tesseract", "claude")
             finally:
                 try:
                     os.unlink(tmp.name)
                 except OSError:
                     pass
             if not (text or "").strip():
-                flash("No text could be read from that file (a scanned PDF has none). Paste the text instead.", "danger")
+                flash("No text could be read from that file" + (" (it is a scan and no scan reader is set up on the server)" if status == "not_configured" else "")
+                      + ". Paste the text instead.", "danger")
                 return back
+            if read_from_scan:
+                flash("That file is a scan, so its text was read from the pictures of the pages. Check names and figures against the file.", "warning")
         else:
-            flash("Upload a Word (.docx), PDF or text file, or paste the draft in the box.", "danger")
+            flash("Upload a Word (.docx), PDF, picture (JPG/PNG) or text file, or paste the draft in the box.", "danger")
             return back
     text = _clean_import(text)
     if len(text) < 200:
