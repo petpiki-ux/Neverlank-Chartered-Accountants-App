@@ -11,6 +11,7 @@ import io
 import os
 import re
 import shutil
+import time
 import uuid
 import zipfile
 from datetime import datetime
@@ -19,6 +20,9 @@ from extensions import db
 from models import (AuditDelivery, AuditEvidence, AuditEvidenceText, AuditIssue, AuditIssueEvidence, AuditRequest, Engagement,
                     DEFAULT_FORBIDDEN_WORDING, ISSUE_KIND_LABELS)
 
+ROWS_PER_UNIT = 250             # a sheet is indexed in blocks of this many rows (so a search hit cites "Sheet: Ledger rows 501-750")
+MAX_WORKBOOK_ROWS = 150000      # rows indexed across a whole workbook
+MAX_READ_SECONDS = 75           # a workbook is read for at most this long; what was read is kept
 MAX_SHEET_ROWS = 50000          # a ledger can be long; beyond this the rest of the sheet is not indexed (the file itself is kept whole)
 MAX_UNIT_CHARS = 200000         # one page / sheet of text kept for search
 TEXT_EXTENSIONS = {"txt", "csv", "md", "log", "eml", "json", "xml", "html", "htm"}
@@ -86,17 +90,40 @@ def read_units(path, ext, allow_scan=True):
             wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
             try:
                 pages = len(wb.worksheets)
+                started, total_rows, stopped = time.time(), 0, None
                 for ws in wb.worksheets:
-                    lines = []
+                    try:
+                        ws.reset_dimensions()            # a read-only sheet trusts its declared size; a wrong one makes every row thousands of cells wide
+                    except Exception:
+                        pass
+                    chunk, first, empty_run = [], None, 0
                     for n, row in enumerate(ws.iter_rows(values_only=True), start=1):
-                        if n > MAX_SHEET_ROWS:
-                            lines.append("[rest of sheet not indexed]")
-                            break
                         cells = [str(v).strip() for v in row if v is not None and str(v).strip()]
-                        if cells:
-                            lines.append(f"{n}: " + " | ".join(cells))
-                    if lines:
-                        units.append((f"Sheet: {ws.title}", "\n".join(lines)[:MAX_UNIT_CHARS * 5]))
+                        if not cells:
+                            empty_run += 1
+                            if empty_run >= 2000:        # the rest of the sheet is formatting only
+                                break
+                            continue
+                        empty_run = 0
+                        if n > MAX_SHEET_ROWS or total_rows >= MAX_WORKBOOK_ROWS:
+                            chunk.append("[rest of sheet not indexed]")
+                            break
+                        if time.time() - started > MAX_READ_SECONDS:
+                            stopped = "the time limit"
+                            chunk.append("[rest of sheet not indexed: the time limit was reached]")
+                            break
+                        if first is None:
+                            first = n
+                        chunk.append(f"{n}: " + " | ".join(cells))
+                        total_rows += 1
+                        if len(chunk) >= ROWS_PER_UNIT:   # a long ledger is split so every row is searchable and a hit cites its rows
+                            units.append((f"Sheet: {ws.title} rows {first}-{n}", "\n".join(chunk)[:MAX_UNIT_CHARS]))
+                            chunk, first = [], None
+                    if chunk:
+                        label = f"Sheet: {ws.title}" if not any(u[0].startswith(f"Sheet: {ws.title} rows") for u in units) else f"Sheet: {ws.title} rows {first or ''}-end"
+                        units.append((label, "\n".join(chunk)[:MAX_UNIT_CHARS]))
+                    if stopped:
+                        break
             finally:
                 wb.close()
             status = "extracted" if units else "no_text_found"

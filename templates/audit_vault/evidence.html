@@ -28,7 +28,7 @@
     <span class="muted" style="font-size:12px;">{% if scan_reader and scan_reader.will_use %}Scan reader: {{ 'Claude' if scan_reader.will_use == 'claude' else 'Tesseract' }}.{% else %}No scan reader is set up on the server, so scanned pages cannot be read yet.{% endif %}</span>
   </form>
   {% set sc = namespace(on=false) %}{% for t in ev.texts %}{% if 'read from picture' in (t.unit or '') %}{% set sc.on = true %}{% endif %}{% endfor %}{% if sc.on %}<p class="muted" style="font-size:12px;">Pages marked "read from picture" were read from a scan, not typed text: a smudged digit or a misread name is possible, so check names and figures against the file before relying on them.</p>{% endif %}
-  {% for t in ev.texts %}<h4 style="margin:10px 0 2px;">{{ t.unit }}</h4><pre style="white-space:pre-wrap;font-size:12px;">{{ t.text[:6000] }}{% if t.text|length > 6000 %}
-[... shown in part; the whole page is searched]{% endif %}</pre>{% else %}<p class="muted">No text could be read from this file (a scan that has not been read, a picture, or an unsupported format). It is filed whole; use Read again once the scan reader is set up.</p>{% endfor %}
+  {% for t in ev.texts[:40] %}<h4 style="margin:10px 0 2px;">{{ t.unit }}</h4><pre style="white-space:pre-wrap;font-size:12px;">{{ t.text[:6000] }}{% if t.text|length > 6000 %}
+[... shown in part; the whole page is searched]{% endif %}</pre>{% if loop.last and ev.texts|length > 40 %}<p class="muted" style="font-size:12px;">{{ ev.texts|length - 40 }} more block(s) are searched but not shown here.</p>{% endif %}{% else %}<p class="muted">No text could be read from this file (a scan that has not been read, a picture, or an unsupported format). It is filed whole; use Read again once the scan reader is set up.</p>{% endfor %}
 </div>
 {% endblock %}

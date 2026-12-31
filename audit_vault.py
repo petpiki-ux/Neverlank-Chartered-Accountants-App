@@ -105,7 +105,7 @@ def upload(engagement_id):
     upload_dir = os.path.join(current_app.config["UPLOAD_FOLDER"], "audit_vault")
     meta = dict(supplied_by=(request.form.get("supplied_by") or "").strip() or None, date_received=_date(request.form.get("date_received")),
                 category=request.form.get("category") or "Other", is_report=bool(request.form.get("is_report")), user_id=current_user.id,
-                notes=(request.form.get("notes") or "").strip() or None, allow_scan=bool(request.form.get("read_scans")))
+                notes=(request.form.get("notes") or "").strip() or None, allow_scan=bool(request.form.get("read_scans")), defer_text=True)
     delivery = None
     if request.form.get("new_delivery"):
         seq = (db.session.query(db.func.max(AuditDelivery.seq)).filter_by(engagement_id=eng.id).scalar() or 0) + 1
@@ -113,7 +113,7 @@ def upload(engagement_id):
                                  description=(request.form.get("delivery_description") or "").strip() or None, created_by_id=current_user.id)
         db.session.add(delivery)
         db.session.flush()
-    filed, dup, fail = 0, [], 0
+    filed, dup, fail, new_ids = 0, [], 0, []
     scratch = tempfile.mkdtemp(prefix="avault_")
     try:
         for f in files:
@@ -133,11 +133,14 @@ def upload(engagement_id):
             for r in results:
                 if r.status == "filed":
                     filed += 1
+                    new_ids.append(r.evidence.id)
                 else:
                     dup.append(f"{r.evidence.original_filename if r.evidence else name}: {r.message}")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    msg = f"{filed} document(s) filed."
+    if new_ids:      # reading the pages (a big workbook, a scan) can take minutes, so it is done after the page has been returned
+        _read_in_background(current_app._get_current_object(), new_ids, upload_dir, meta["allow_scan"])
+    msg = f"{filed} document(s) filed; their pages are being read in the background (refresh in a minute or two to search them)." if filed else "No new document filed."
     if dup:
         msg += f" {len(dup)} exact duplicate(s) were not filed again: " + "; ".join(dup[:6]) + ("..." if len(dup) > 6 else "")
     flash(msg, "success" if filed or dup else "error")
