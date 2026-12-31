@@ -10,6 +10,7 @@
 </div>
 <div class="tabs" style="margin-bottom:14px;">
   <a href="{{ base }}?tab=documents" class="{% if tab=='documents' %}active{% endif %}">Documents ({{ counts.docs }})</a>
+  <a href="{{ base }}?tab=bulk" class="{% if tab=='bulk' %}active{% endif %}">Upload a folder</a>
   <a href="{{ base }}?tab=search" class="{% if tab=='search' %}active{% endif %}">Search</a>
   <a href="{{ base }}?tab=ask" class="{% if tab=='ask' %}active{% endif %}">Ask the evidence</a>
   <a href="{{ base }}?tab=issues" class="{% if tab=='issues' %}active{% endif %}">Issues ({{ counts.issues }})</a>
@@ -61,6 +62,69 @@
   </tbody></table>
   {% else %}<div class="empty-state">Nothing filed yet.</div>{% endif %}
 </div>
+
+{% elif tab == 'bulk' %}
+<div class="card">
+  <h3 class="mt-0">Upload a whole folder</h3>
+  <p class="muted" style="font-size:12.5px;">Pick a folder: every file in it and its sub-folders is sent in 8 MB pieces and filed (no 25 MB limit; a file can be up to 1 GB). Exact duplicates are not filed again. Pages are read in the background after filing, so large files appear at once and become searchable shortly after. Keep this page open until it says it has finished. If the connection drops, press Start again with the same folder: files already filed are reported as duplicates and skipped.</p>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;">
+    <input type="text" id="bv_by" placeholder="Supplied by" style="width:200px;">
+    <input type="date" id="bv_date" title="Date received">
+    <select id="bv_cat" style="width:auto;">{% for c in categories %}<option>{{ c }}</option>{% endfor %}</select>
+  </div>
+  <input type="text" id="bv_desc" placeholder="One line for the Index of documents received (leave empty to skip the index line)" style="margin-top:8px;">
+  <label><input type="checkbox" id="bv_report"> These are reports we issued</label><br>
+  <label><input type="checkbox" id="bv_scan"> Read scanned pages (slow)</label><br>
+  <input type="file" id="bv_files" webkitdirectory directory multiple style="margin-top:8px;">
+  <div><button class="btn gold" type="button" id="bv_go" style="margin-top:8px;">Start</button> <span id="bv_sum" class="muted"></span></div>
+  <div style="background:#eee;height:10px;border-radius:5px;margin-top:8px;"><div id="bv_bar" style="background:#c9a227;height:10px;width:0;border-radius:5px;"></div></div>
+  <pre id="bv_log" style="max-height:320px;overflow:auto;font-size:11.5px;margin-top:8px;"></pre>
+  {% if pending %}<p>{{ pending }} document(s) are still waiting to be read. <form method="post" action="{{ url_for('audit_vault.bulk_read_pending', engagement_id=engagement.id) }}" class="inline"><button class="btn small secondary" type="submit">Read them now</button></form></p>{% endif %}
+</div>
+<script>
+(function(){
+  var base = {{ url_for('audit_vault.home', engagement_id=engagement.id)|tojson }};
+  var CH = 8*1024*1024, $ = function(i){return document.getElementById(i);};
+  var skip = /^(thumbs\.db|\.ds_store|desktop\.ini)$/i;
+  function log(t){ var l=$('bv_log'); l.textContent += t+'\n'; l.scrollTop=l.scrollHeight; }
+  function rid(){ var a=new Uint8Array(16); crypto.getRandomValues(a); return Array.prototype.map.call(a,function(b){return ('0'+b.toString(16)).slice(-2);}).join(''); }
+  async function post(url, fd){ var r = await fetch(url,{method:'POST',body:fd,credentials:'same-origin'}); var j={}; try{ j=await r.json(); }catch(e){} j._code=r.status; return j; }
+  $('bv_go').onclick = async function(){
+    var files = Array.prototype.filter.call($('bv_files').files, function(f){ var n=f.name; return !skip.test(n) && n.indexOf('~$')!==0 && n[0]!=='.'; });
+    if(!files.length){ alert('Choose a folder first.'); return; }
+    var total = files.reduce(function(a,f){return a+f.size;},0), sent=0, nf=0, nd=0, ne=0;
+    $('bv_go').disabled = true; $('bv_log').textContent='';
+    var fd0 = new FormData(); fd0.append('supplied_by',$('bv_by').value); fd0.append('date_received',$('bv_date').value);
+    if($('bv_desc').value.trim()){ fd0.append('new_delivery','1'); fd0.append('delivery_description',$('bv_desc').value); }
+    var b = await post(base+'/bulk/begin', fd0), did = b.delivery_id || '';
+    for(var i=0;i<files.length;i++){
+      var f=files[i], rel=f.webkitRelativePath||f.name, id=rid(), off=0, done=false, tries=0;
+      $('bv_sum').textContent = (i+1)+' of '+files.length+' - '+rel;
+      if(f.size>1024*1024*1024){ log('TOO LARGE (over 1 GB), not sent: '+rel); ne++; sent+=f.size; continue; }
+      while(!done){
+        var end=Math.min(off+CH,f.size), fd=new FormData();
+        fd.append('upload_id',id); fd.append('name',f.name); fd.append('relpath',rel); fd.append('offset',off); fd.append('total',f.size);
+        fd.append('supplied_by',$('bv_by').value); fd.append('date_received',$('bv_date').value); fd.append('category',$('bv_cat').value);
+        fd.append('is_report',$('bv_report').checked?'1':'0'); fd.append('read_scans',$('bv_scan').checked?'1':'0'); fd.append('delivery_id',did);
+        fd.append('chunk', f.slice(off,end), 'piece');
+        var j; try{ j = await post(base+'/bulk/chunk', fd); }catch(e){ j={_code:0,error:'network'}; }
+        if(j._code===200){
+          tries=0;
+          if(j.status==='partial'){ sent+=end-off; off=end; $('bv_bar').style.width=(100*sent/Math.max(total,1))+'%'; continue; }
+          sent+=end-off; done=true; $('bv_bar').style.width=(100*sent/Math.max(total,1))+'%';
+          if(j.status==='filed'){ nf+=j.filed; nd+=j.duplicates; log('filed '+(j.ref||'')+'  '+rel+(j.duplicates?' ('+j.duplicates+' duplicate(s) in zip skipped)':'')); }
+          else if(j.status==='duplicate'){ nd++; log('duplicate  '+rel+'  '+j.message); } else { log('skipped  '+rel); }
+        } else if(j._code===409 && typeof j.have==='number' && tries<5){ tries++; off=j.have; }
+        else if(tries<4){ tries++; await new Promise(function(r){setTimeout(r,1500*tries);}); }
+        else { ne++; done=true; log('FAILED  '+rel+'  '+(j.error||('HTTP '+j._code))); }
+      }
+    }
+    $('bv_sum').textContent = 'Finished: '+nf+' filed, '+nd+' duplicates, '+ne+' failed.';
+    log('Finished. Open the Documents tab; pages become searchable as they are read.');
+    $('bv_go').disabled = false;
+  };
+})();
+</script>
 
 {% elif tab == 'search' %}
 <div class="card">
