@@ -1,0 +1,316 @@
+"""Audit Vault pages: every document an audit rests on, searchable page by page, with the issues register and the requests list.
+
+Lives under an engagement (/engagements/<id>/audit-vault). Access is the engagement's own rule (Partner, Manager, team, Admin). The heavy
+lifting is in audit_vault_service.py, which the bulk importer (tools/import_audit_bundle.py) shares. Search and the checks are built into the
+app; the AI is used only by the optional "Ask the evidence" box, and only to read the passages the search found.
+"""
+import os
+import shutil
+import tempfile
+from datetime import date, datetime
+
+from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, send_file, url_for
+from flask_login import current_user, login_required
+
+from extensions import db
+from models import (AuditDelivery, AuditEvidence, AuditIssue, AuditIssueEvidence, AuditRequest, Engagement, EVIDENCE_BASES, EVIDENCE_CATEGORIES,
+                    ISSUE_KINDS, ISSUE_STATUSES, REQUEST_STATUSES, DEFAULT_FORBIDDEN_WORDING, ISSUE_KIND_LABELS, ISSUE_STATUS_LABELS,
+                    REQUEST_STATUS_LABELS)
+import audit_vault_service as svc
+
+audit_vault_bp = Blueprint("audit_vault", __name__, url_prefix="/engagements/<int:engagement_id>/audit-vault")
+
+
+def _engagement(engagement_id):
+    from engagements import _ensure_engagement_access
+    eng = db.session.get(Engagement, engagement_id) or abort(404)
+    _ensure_engagement_access(eng)
+    return eng
+
+
+def _evidence(engagement, evidence_id):
+    ev = db.session.get(AuditEvidence, evidence_id)
+    if ev is None or ev.engagement_id != engagement.id:
+        abort(404)
+    return ev
+
+
+def _date(value):
+    value = (value or "").strip()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d %b %Y", "%d %B %Y"):
+        try:
+            return datetime.strptime(value, fmt).date()
+        except ValueError:
+            pass
+    return None
+
+
+def _back(engagement, tab="documents", **kw):
+    return redirect(url_for("audit_vault.home", engagement_id=engagement.id, tab=tab, **kw))
+
+
+@audit_vault_bp.route("")
+@login_required
+def home(engagement_id):
+    eng = _engagement(engagement_id)
+    tab = request.args.get("tab", "documents")
+    ctx = dict(engagement=eng, tab=tab, categories=EVIDENCE_CATEGORIES, issue_kinds=ISSUE_KINDS, issue_statuses=ISSUE_STATUSES,
+               request_statuses=REQUEST_STATUSES, bases=EVIDENCE_BASES, kind_labels=ISSUE_KIND_LABELS, status_labels=ISSUE_STATUS_LABELS,
+               request_labels=REQUEST_STATUS_LABELS, forbidden="\n".join(DEFAULT_FORBIDDEN_WORDING))
+    q = (request.args.get("q") or "").strip()
+    ctx["q"] = q
+    ctx["counts"] = {
+        "docs": AuditEvidence.query.filter_by(engagement_id=eng.id).count(),
+        "issues": AuditIssue.query.filter_by(engagement_id=eng.id).count(),
+        "requests": AuditRequest.query.filter_by(engagement_id=eng.id).count(),
+    }
+    if tab == "documents":
+        query = AuditEvidence.query.filter_by(engagement_id=eng.id)
+        cat, sup = request.args.get("category") or "", (request.args.get("supplied_by") or "").strip()
+        if cat:
+            query = query.filter_by(category=cat)
+        if sup:
+            query = query.filter(AuditEvidence.supplied_by.ilike(f"%{sup}%"))
+        ctx.update(docs=query.order_by(AuditEvidence.ref_no).all(), f_category=cat, f_supplied=sup,
+                   unreadable=AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id,
+                                                          AuditEvidence.text_status.in_(["no_text_found", "error", "unsupported_format", "not_configured"])).count())
+    elif tab == "search":
+        ctx["hits"] = svc.search(eng.id, q, category=request.args.get("category") or None) if q else []
+    elif tab == "issues":
+        issues, flags = svc.review_engagement(eng.id)
+        ctx.update(issues=issues, flags=flags, all_evidence=AuditEvidence.query.filter_by(engagement_id=eng.id).order_by(AuditEvidence.ref_no).all())
+    elif tab == "requests":
+        ctx["requests"] = AuditRequest.query.filter_by(engagement_id=eng.id).order_by(AuditRequest.seq).all()
+    elif tab == "deliveries":
+        ctx["deliveries"] = AuditDelivery.query.filter_by(engagement_id=eng.id).order_by(AuditDelivery.seq).all()
+    return render_template("audit_vault/home.html", **ctx)
+
+
+# ------------------------------------------------------------------------------------------------------------------ documents
+@audit_vault_bp.route("/upload", methods=["POST"])
+@login_required
+def upload(engagement_id):
+    eng = _engagement(engagement_id)
+    files = [f for f in request.files.getlist("files") if f and f.filename]
+    if not files:
+        flash("Choose one or more files (or a zip of files) to file.", "error")
+        return _back(eng)
+    upload_dir = os.path.join(current_app.config["UPLOAD_FOLDER"], "audit_vault")
+    meta = dict(supplied_by=(request.form.get("supplied_by") or "").strip() or None, date_received=_date(request.form.get("date_received")),
+                category=request.form.get("category") or "Other", is_report=bool(request.form.get("is_report")), user_id=current_user.id,
+                notes=(request.form.get("notes") or "").strip() or None, allow_scan=bool(request.form.get("read_scans")))
+    delivery = None
+    if request.form.get("new_delivery"):
+        seq = (db.session.query(db.func.max(AuditDelivery.seq)).filter_by(engagement_id=eng.id).scalar() or 0) + 1
+        delivery = AuditDelivery(engagement_id=eng.id, seq=seq, date_received=meta["date_received"], supplied_by=meta["supplied_by"],
+                                 description=(request.form.get("delivery_description") or "").strip() or None, created_by_id=current_user.id)
+        db.session.add(delivery)
+        db.session.flush()
+    filed, dup, fail = 0, [], 0
+    scratch = tempfile.mkdtemp(prefix="avault_")
+    try:
+        for f in files:
+            name = svc.clean_filename(f.filename)
+            tmp = os.path.join(scratch, "in_" + name)
+            f.save(tmp)
+            try:
+                if svc._ext(name) == "zip":
+                    results = svc.file_zip(eng, tmp, upload_dir=upload_dir, scratch_dir=os.path.join(scratch, "z"), delivery_id=delivery.id if delivery else None, **meta)
+                else:
+                    results = [svc.file_document(eng, tmp, name, upload_dir=upload_dir, delivery_id=delivery.id if delivery else None, **meta)]
+            except Exception as exc:                           # a bad file must not stop the rest
+                db.session.rollback()
+                fail += 1
+                flash(f"{name}: could not be filed ({str(exc)[:120]}).", "error")
+                continue
+            for r in results:
+                if r.status == "filed":
+                    filed += 1
+                else:
+                    dup.append(f"{r.evidence.original_filename if r.evidence else name}: {r.message}")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    msg = f"{filed} document(s) filed."
+    if dup:
+        msg += f" {len(dup)} exact duplicate(s) were not filed again: " + "; ".join(dup[:6]) + ("..." if len(dup) > 6 else "")
+    flash(msg, "success" if filed or dup else "error")
+    return _back(eng)
+
+
+@audit_vault_bp.route("/evidence/<int:evidence_id>")
+@login_required
+def evidence_detail(engagement_id, evidence_id):
+    eng = _engagement(engagement_id)
+    ev = _evidence(eng, evidence_id)
+    links = (AuditIssueEvidence.query.join(AuditIssue, AuditIssue.id == AuditIssueEvidence.issue_id)
+             .filter(AuditIssueEvidence.evidence_id == ev.id, AuditIssue.engagement_id == eng.id).all())
+    same = AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id, AuditEvidence.sha256 == ev.sha256, AuditEvidence.id != ev.id).all()
+    return render_template("audit_vault/evidence.html", engagement=eng, ev=ev, links=links, same=same, categories=EVIDENCE_CATEGORIES,
+                           deliveries=AuditDelivery.query.filter_by(engagement_id=eng.id).order_by(AuditDelivery.seq).all(), kind_labels=ISSUE_KIND_LABELS)
+
+
+@audit_vault_bp.route("/evidence/<int:evidence_id>/update", methods=["POST"])
+@login_required
+def evidence_update(engagement_id, evidence_id):
+    eng = _engagement(engagement_id)
+    ev = _evidence(eng, evidence_id)
+    ev.title = (request.form.get("title") or ev.title or "").strip()[:300]
+    ev.category = request.form.get("category") or ev.category
+    ev.supplied_by = (request.form.get("supplied_by") or "").strip()[:200] or None
+    ev.date_received = _date(request.form.get("date_received"))
+    ev.doc_date = _date(request.form.get("doc_date"))
+    ev.notes = (request.form.get("notes") or "").strip() or None
+    ev.is_report = bool(request.form.get("is_report"))
+    db.session.commit()
+    flash(f"{ev.ref_no} updated.", "success")
+    return redirect(url_for("audit_vault.evidence_detail", engagement_id=eng.id, evidence_id=ev.id))
+
+
+@audit_vault_bp.route("/evidence/<int:evidence_id>/file")
+@login_required
+def evidence_file(engagement_id, evidence_id):
+    eng = _engagement(engagement_id)
+    ev = _evidence(eng, evidence_id)
+    folder = os.path.join(current_app.config["UPLOAD_FOLDER"], "audit_vault")
+    path = os.path.join(folder, ev.stored_filename)
+    if not os.path.isfile(path):
+        abort(404)
+    return send_file(path, as_attachment=True, download_name=f"{ev.ref_no} {ev.original_filename}")
+
+
+# ------------------------------------------------------------------------------------------------------------------ issues
+@audit_vault_bp.route("/issues/add", methods=["POST"])
+@login_required
+def issue_add(engagement_id):
+    eng = _engagement(engagement_id)
+    title = (request.form.get("title") or "").strip()
+    if not title:
+        flash("Give the issue a title.", "error")
+        return _back(eng, "issues")
+    i = AuditIssue(engagement_id=eng.id, ref_no=svc.next_issue_ref(eng.id), kind=request.form.get("kind") or "finding",
+                   term=(request.form.get("term") or "").strip()[:60] or None, title=title[:300],
+                   statement=(request.form.get("statement") or "").strip() or None, authority=(request.form.get("authority") or "").strip() or None,
+                   status="open", created_by_id=current_user.id)
+    db.session.add(i)
+    db.session.commit()
+    flash(f"{i.ref_no} recorded.", "success")
+    return _back(eng, "issues")
+
+
+@audit_vault_bp.route("/issues/<int:issue_id>/update", methods=["POST"])
+@login_required
+def issue_update(engagement_id, issue_id):
+    eng = _engagement(engagement_id)
+    i = db.session.get(AuditIssue, issue_id)
+    if i is None or i.engagement_id != eng.id:
+        abort(404)
+    i.kind = request.form.get("kind") or i.kind
+    i.term = (request.form.get("term") or "").strip()[:60] or None
+    i.title = (request.form.get("title") or i.title).strip()[:300]
+    i.statement = (request.form.get("statement") or "").strip() or None
+    i.authority = (request.form.get("authority") or "").strip() or None
+    i.status = request.form.get("status") or i.status
+    db.session.commit()
+    return _back(eng, "issues")
+
+
+@audit_vault_bp.route("/issues/<int:issue_id>/link", methods=["POST"])
+@login_required
+def issue_link(engagement_id, issue_id):
+    eng = _engagement(engagement_id)
+    i = db.session.get(AuditIssue, issue_id)
+    if i is None or i.engagement_id != eng.id:
+        abort(404)
+    basis = request.form.get("basis") or "document"
+    ev_id = request.form.get("evidence_id", type=int)
+    if ev_id:
+        _evidence(eng, ev_id)
+    if basis == "document" and not ev_id:
+        flash("A document link needs a document. For what someone said, choose Statement.", "error")
+        return _back(eng, "issues")
+    db.session.add(AuditIssueEvidence(issue_id=i.id, evidence_id=ev_id or None, basis=basis, locator=(request.form.get("locator") or "").strip()[:120] or None,
+                                      note=(request.form.get("note") or "").strip() or None))
+    db.session.commit()
+    return _back(eng, "issues")
+
+
+@audit_vault_bp.route("/issues/link/<int:link_id>/delete", methods=["POST"])
+@login_required
+def issue_unlink(engagement_id, link_id):
+    eng = _engagement(engagement_id)
+    link = db.session.get(AuditIssueEvidence, link_id)
+    if link is None or link.issue.engagement_id != eng.id:
+        abort(404)
+    db.session.delete(link)
+    db.session.commit()
+    return _back(eng, "issues")
+
+
+# ------------------------------------------------------------------------------------------------------------------ requests
+@audit_vault_bp.route("/requests/add", methods=["POST"])
+@login_required
+def request_add(engagement_id):
+    eng = _engagement(engagement_id)
+    text = (request.form.get("description") or "").strip()
+    if not text:
+        flash("Say what was asked for.", "error")
+        return _back(eng, "requests")
+    seq = (db.session.query(db.func.max(AuditRequest.seq)).filter_by(engagement_id=eng.id).scalar() or 0) + 1
+    db.session.add(AuditRequest(engagement_id=eng.id, seq=seq, to_party=(request.form.get("to_party") or "").strip()[:200] or None, description=text,
+                                date_raised=_date(request.form.get("date_raised")) or date.today(), status="open", created_by_id=current_user.id))
+    db.session.commit()
+    return _back(eng, "requests")
+
+
+@audit_vault_bp.route("/requests/<int:req_id>/update", methods=["POST"])
+@login_required
+def request_update(engagement_id, req_id):
+    eng = _engagement(engagement_id)
+    r = db.session.get(AuditRequest, req_id)
+    if r is None or r.engagement_id != eng.id:
+        abort(404)
+    r.status = request.form.get("status") or r.status
+    r.answer_note = (request.form.get("answer_note") or "").strip() or None
+    ev_id = request.form.get("evidence_id", type=int)
+    if ev_id:
+        _evidence(eng, ev_id)
+    r.evidence_id = ev_id or None
+    db.session.commit()
+    return _back(eng, "requests")
+
+
+# ------------------------------------------------------------------------------------------------------------------ checks, exports, ask
+@audit_vault_bp.route("/wording", methods=["POST"])
+@login_required
+def wording(engagement_id):
+    eng = _engagement(engagement_id)
+    text = request.form.get("text") or ""
+    phrases = [p for p in (request.form.get("forbidden") or "").splitlines() if p.strip()]
+    found = svc.wording_check(text, phrases)
+    return render_template("audit_vault/home.html", engagement=eng, tab="wording", text=text, found=found, forbidden="\n".join(phrases or DEFAULT_FORBIDDEN_WORDING),
+                           categories=EVIDENCE_CATEGORIES, counts={"docs": 0, "issues": 0, "requests": 0}, q="")
+
+
+@audit_vault_bp.route("/ask", methods=["POST"])
+@login_required
+def ask(engagement_id):
+    eng = _engagement(engagement_id)
+    question = (request.form.get("question") or "").strip()
+    result = svc.ask_evidence(eng.id, question) if question else {"status": "no_passages", "answer": "", "passages": []}
+    return render_template("audit_vault/home.html", engagement=eng, tab="ask", question=question, result=result, categories=EVIDENCE_CATEGORIES,
+                           forbidden="", counts={"docs": 0, "issues": 0, "requests": 0}, q="")
+
+
+@audit_vault_bp.route("/export/<kind>.xlsx")
+@login_required
+def export(engagement_id, kind):
+    eng = _engagement(engagement_id)
+    if kind == "index":
+        data, name = svc.export_index_xlsx(eng), "Index of documents received"
+    elif kind == "issues":
+        data, name = svc.export_issues_xlsx(eng), "Issues and requests register"
+    else:
+        abort(404)
+    import io
+    return send_file(io.BytesIO(data), as_attachment=True, download_name=f"{name} - {eng.client.name}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
