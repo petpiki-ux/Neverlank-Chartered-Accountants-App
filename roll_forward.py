@@ -225,7 +225,7 @@ def source_cash_flow(src):
     _, _, cdicts, adicts = eng._ppe_plain_data(src.id)
     movement, policy = eng._ppe_movement_and_policy(cdicts, adicts, src.period_end, getattr(src, "period_start", None))
     st = fin.build_all_statements(tb.lines, tb.adjustments, reporting_framework=src.reporting_framework, cash_flow_method=src.cash_flow_method,
-                                  ppe_movement=movement, ppe_policy_text=policy, whole_numbers=False, asset_models=eng._asset_model_overrides(src.id))
+                                  ppe_movement=movement, ppe_policy_text=policy, whole_numbers=False, asset_models=eng._asset_model_overrides(src.id), ppe_credit=eng._ppe_on_credit(src.id))
     cf = st.get("cf")
     if not cf:
         return [], 0.0, False
@@ -368,7 +368,7 @@ def _cash_flow_of(eng_row):
     _, _, cdicts, adicts = eng._ppe_plain_data(eng_row.id)
     movement, policy = eng._ppe_movement_and_policy(cdicts, adicts, eng_row.period_end, getattr(eng_row, "period_start", None))
     st = fin.build_all_statements(tb.lines, tb.adjustments, reporting_framework=eng_row.reporting_framework, cash_flow_method=eng_row.cash_flow_method,
-                                  ppe_movement=movement, ppe_policy_text=policy, whole_numbers=False, asset_models=eng._asset_model_overrides(eng_row.id))
+                                  ppe_movement=movement, ppe_policy_text=policy, whole_numbers=False, asset_models=eng._asset_model_overrides(eng_row.id), ppe_credit=eng._ppe_on_credit(eng_row.id))
     return st.get("cf")
 
 

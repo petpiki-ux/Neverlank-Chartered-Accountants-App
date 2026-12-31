@@ -34,6 +34,44 @@ def _asset_model_overrides(engagement_id):
     return {"ppe": fs.ppe_model or "", "intangible_assets": fs.intangible_model or ""}
 
 
+def _ppe_on_credit(engagement_id):
+    """Property, plant and equipment acquired on credit this year less what was paid against it (Finalisation tab, above the Statement of Cash
+    Flows): the part of the year's movement that is not cash. 0 until entered."""
+    fs = FinancialStatements.query.filter_by(engagement_id=engagement_id).first()
+    return ((fs.ppe_credit_current or 0.0) - (fs.ppe_credit_paid or 0.0)) if fs else 0.0
+
+
+@engagements_bp.route("/<int:engagement_id>/financial-statements/ppe-on-credit", methods=["POST"])
+@login_required
+def save_ppe_on_credit(engagement_id):
+    engagement = Engagement.query.get_or_404(engagement_id)
+    _ensure_engagement_access(engagement)
+    back = redirect(url_for("engagements.view_engagement", engagement_id=engagement_id, tab="finalisation") + "#cf-statement")
+    values = {}
+    for field in ("ppe_credit_current", "ppe_credit_paid", "ppe_credit_prior"):
+        if field not in request.form:
+            continue
+        raw = request.form[field].strip().replace(",", "").replace(" ", "")
+        try:
+            values[field] = float(raw) if raw else None
+        except ValueError:
+            values[field] = float("nan")
+        if values[field] is not None and not (0 <= values[field] < 1e15):
+            flash("Enter each amount as a positive number, or leave it blank.", "danger")
+            return back
+    fs = FinancialStatements.query.filter_by(engagement_id=engagement_id).first()
+    if not fs:
+        fs = FinancialStatements(engagement_id=engagement_id)
+        db.session.add(fs)
+    for field, value in values.items():
+        setattr(fs, field, value)
+    fs.completed_by_id, fs.completed_at = current_user.id, datetime.utcnow()     # the statements changed, so they are reviewed and signed again
+    fs.reviewed_by_id = fs.reviewed_at = fs.partner_signed_by_id = fs.partner_signed_at = None
+    db.session.commit()
+    flash("Assets acquired on credit saved; the cash flow statement has been updated.", "success")
+    return back
+
+
 # ---------- Directors' Statement (Finalisation tab) ----------
 
 def _get_or_create_directors_statement(engagement):
@@ -354,7 +392,7 @@ def pick_income_tax_from_notes(engagement_id):
         trial_balance.lines, trial_balance.adjustments,
         reporting_framework=engagement.reporting_framework, cash_flow_method=engagement.cash_flow_method,
         ppe_movement=ppe_movement, ppe_policy_text=ppe_policy_text, whole_numbers=True,
-        asset_models=_asset_model_overrides(engagement_id),
+        asset_models=_asset_model_overrides(engagement_id), ppe_credit=_ppe_on_credit(engagement_id),
     )
     record = _get_or_create_income_tax_computation(engagement_id)
     picks = _income_tax_picks(statements, record)
@@ -1147,7 +1185,7 @@ def generate_financial_statements_docx(engagement_id):
         trial_balance.lines, trial_balance.adjustments,
         reporting_framework=engagement.reporting_framework, cash_flow_method=engagement.cash_flow_method,
         ppe_movement=ppe_movement, ppe_policy_text=ppe_policy_text, whole_numbers=True,
-        asset_models=_asset_model_overrides(engagement_id),
+        asset_models=_asset_model_overrides(engagement_id), ppe_credit=_ppe_on_credit(engagement_id),
     )
     import client_notes, cf_prior
     client_notes.attach_client_notes(statements, engagement)

@@ -344,6 +344,10 @@ def build_financial_statements_docx(engagement, statements, financial_statements
     cf_specs.append({"cells": cf_cells("Cash at end of year (per trial balance)", cf["cash_close_actual"], pr and pr["cash_close_actual"])})
     _statement_table(doc, f"Statement of Cash Flows ({method_label}{'' if pr else ', current year'})",
                      ["", "Note", *(_years(doc) if pr else _years(doc)[:1])], cf_specs)
+    credit_text = fin.ppe_credit_sentence(getattr(financial_statements, "ppe_credit_current", 0.0), getattr(financial_statements, "ppe_credit_paid", 0.0), client_notes.currency_of(engagement.client),
+                                          getattr(financial_statements, "ppe_credit_prior", 0.0) if pr and pr.get("auto") else 0.0)
+    if credit_text:
+        doc.add_paragraph(credit_text)
     variance_note = "Ties out to the trial balance." if abs(cf["variance"]) <= 0.01 else f"Computed closing cash differs from the trial balance by {_fmt_whole(cf['variance'])} - likely additions/disposals not visible from net asset movements, or linked to the retained earnings continuity check above. Review and adjust."
     doc.add_paragraph(variance_note).runs[0].italic = True
     if pr and abs(pr["variance"]) > 0.01:
