@@ -140,6 +140,7 @@ class ValuationCertificate(MPSignedMixin, db.Model):
     signatory_title = db.Column(db.String(200))
     sources_heading = db.Column(db.String(300))
     sources = db.Column(db.Text)         # one per line, "- [Title](https://...)"
+    details_json = db.Column(db.Text)    # plant and equipment valuations: components, range, methods, cross-check... (valuation_plant.py); else empty
     created_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

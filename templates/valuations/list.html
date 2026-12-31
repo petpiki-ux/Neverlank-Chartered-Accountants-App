@@ -29,7 +29,7 @@
     </tbody>
   </table>
   {% else %}
-  <p class="muted" style="margin:0;">No valuation certificates yet.{% if is_senior %} <a href="{{ url_for('valuations.new_certificate') }}">Start one</a> from the Desktop Valuation Certificate wording.{% endif %}</p>
+  <p class="muted" style="margin:0;">No valuation certificates yet.{% if is_senior %} <a href="{{ url_for('valuations.new_certificate') }}">Start one</a>.{% endif %}</p>
   {% endif %}
 </div>
 {% endblock %}

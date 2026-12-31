@@ -420,6 +420,7 @@ def _add_missing_columns():
             ("marked_na_by_id", "INTEGER"), ("marked_na_at", "DATETIME"),
         ],
         "audit_opinion": [("statutory_paragraph", "TEXT")],
+        "valuation_certificate": [("details_json", "TEXT")],
         "financial_statements": list(partner_signoff_cols) + [
             ("ppe_model", "VARCHAR(20)"), ("intangible_model", "VARCHAR(20)"), ("ppe_credit_current", "FLOAT"), ("ppe_credit_paid", "FLOAT"), ("ppe_credit_prior", "FLOAT"),
             ("notes_to_financial_statements", "TEXT"),
