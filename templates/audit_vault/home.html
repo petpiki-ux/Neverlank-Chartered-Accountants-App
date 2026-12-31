@@ -37,7 +37,7 @@
     <label><input type="checkbox" name="new_delivery"> Record this upload as one line in the Index of documents received</label>
     <input type="text" name="delivery_description" placeholder="What the delivery contained (for the index)" style="margin-top:6px;">
     <button class="btn gold" type="submit" style="margin-top:8px;">File</button>
-    <span class="muted" style="font-size:11.5px;"> Each upload is limited to 25 MB; a large bundle is filed with the importer (see tools/import_audit_bundle.py).</span>
+    <span class="muted" style="font-size:11.5px;"> Each upload is limited to 25 MB; for anything larger, including zips, use the Upload a folder tab (files up to 1 GB).</span>
   </form>
 </div>
 <div class="card">
@@ -66,7 +66,7 @@
 {% elif tab == 'bulk' %}
 <div class="card">
   <h3 class="mt-0">Upload a whole folder</h3>
-  <p class="muted" style="font-size:12.5px;">Pick a folder: every file in it and its sub-folders is sent in 8 MB pieces and filed (no 25 MB limit; a file can be up to 1 GB). Exact duplicates are not filed again. Pages are read in the background after filing, so large files appear at once and become searchable shortly after. Keep this page open until it says it has finished. If the connection drops, press Start again with the same folder: files already filed are reported as duplicates and skipped.</p>
+  <p class="muted" style="font-size:12.5px;">Pick a folder, or individual files and zips (a zip is opened on the server and each document in it filed): everything is sent in 8 MB pieces and filed (no 25 MB limit; a file can be up to 1 GB). Exact duplicates are not filed again. Pages are read in the background after filing, so large files appear at once and become searchable shortly after. Keep this page open until it says it has finished. If the connection drops, press Start again with the same folder: files already filed are reported as duplicates and skipped.</p>
   <div style="display:flex;gap:10px;flex-wrap:wrap;">
     <input type="text" id="bv_by" placeholder="Supplied by" style="width:200px;">
     <input type="date" id="bv_date" title="Date received">
@@ -75,7 +75,8 @@
   <input type="text" id="bv_desc" placeholder="One line for the Index of documents received (leave empty to skip the index line)" style="margin-top:8px;">
   <label><input type="checkbox" id="bv_report"> These are reports we issued</label><br>
   <label><input type="checkbox" id="bv_scan"> Read scanned pages (slow)</label><br>
-  <input type="file" id="bv_files" webkitdirectory directory multiple style="margin-top:8px;">
+  <div style="margin-top:8px;"><strong>A folder:</strong> <input type="file" id="bv_files" webkitdirectory directory multiple></div>
+  <div style="margin-top:4px;"><strong>Or files / zips (up to 1 GB each):</strong> <input type="file" id="bv_files2" multiple></div>
   <div><button class="btn gold" type="button" id="bv_go" style="margin-top:8px;">Start</button> <span id="bv_sum" class="muted"></span></div>
   <div style="background:#eee;height:10px;border-radius:5px;margin-top:8px;"><div id="bv_bar" style="background:#c9a227;height:10px;width:0;border-radius:5px;"></div></div>
   <pre id="bv_log" style="max-height:320px;overflow:auto;font-size:11.5px;margin-top:8px;"></pre>
@@ -90,8 +91,8 @@
   function rid(){ var a=new Uint8Array(16); crypto.getRandomValues(a); return Array.prototype.map.call(a,function(b){return ('0'+b.toString(16)).slice(-2);}).join(''); }
   async function post(url, fd){ var r = await fetch(url,{method:'POST',body:fd,credentials:'same-origin'}); var j={}; try{ j=await r.json(); }catch(e){} j._code=r.status; return j; }
   $('bv_go').onclick = async function(){
-    var files = Array.prototype.filter.call($('bv_files').files, function(f){ var n=f.name; return !skip.test(n) && n.indexOf('~$')!==0 && n[0]!=='.'; });
-    if(!files.length){ alert('Choose a folder first.'); return; }
+    var files = Array.prototype.filter.call(Array.prototype.slice.call($('bv_files').files).concat(Array.prototype.slice.call($('bv_files2').files)), function(f){ var n=f.name; return !skip.test(n) && n.indexOf('~$')!==0 && n[0]!=='.'; });
+    if(!files.length){ alert('Choose a folder, or some files, first.'); return; }
     var total = files.reduce(function(a,f){return a+f.size;},0), sent=0, nf=0, nd=0, ne=0;
     $('bv_go').disabled = true; $('bv_log').textContent='';
     var fd0 = new FormData(); fd0.append('supplied_by',$('bv_by').value); fd0.append('date_received',$('bv_date').value);
