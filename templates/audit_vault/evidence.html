@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ ev.ref_no }} - Audit Vault - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div>
+  <h1>{{ ev.ref_no }} - {{ ev.title or ev.original_filename }}</h1>
+  <div class="subtitle"><a href="{{ url_for('audit_vault.home', engagement_id=engagement.id) }}">Back to the Audit Vault</a> - <a href="{{ url_for('audit_vault.evidence_file', engagement_id=engagement.id, evidence_id=ev.id) }}">Download the file</a></div>
+</div></div>
+<div class="card">
+  <p class="muted" style="font-size:12px;">{{ ev.original_filename }} - {{ ev.size_bytes or 0 }} bytes - SHA-256 {{ ev.sha256 }}{% if same %}<br>Exact duplicate(s) also filed: {% for s in same %}{{ s.ref_no }} {% endfor %}{% endif %}</p>
+  <form method="post" action="{{ url_for('audit_vault.evidence_update', engagement_id=engagement.id, evidence_id=ev.id) }}">
+    
+    <input type="text" name="title" value="{{ ev.title or '' }}" placeholder="Title">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+      <select name="category" style="width:auto;">{% for c in categories %}<option {% if ev.category==c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+      <input type="text" name="supplied_by" value="{{ ev.supplied_by or '' }}" placeholder="Supplied by" style="width:200px;">
+      <input type="date" name="date_received" value="{{ ev.date_received or '' }}" title="Date received">
+      <input type="date" name="doc_date" value="{{ ev.doc_date or '' }}" title="Date on the document">
+    </div>
+    <textarea name="notes" rows="2" placeholder="Notes" style="margin-top:6px;">{{ ev.notes or '' }}</textarea>
+    <label><input type="checkbox" name="is_report" {% if ev.is_report %}checked{% endif %}> A report we issued</label>
+    <button class="btn gold" type="submit">Save</button>
+  </form>
+</div>
+{% if links %}<div class="card"><h3 class="mt-0">Issues resting on this document</h3><ul>{% for l in links %}<li>{{ l.issue.ref_no }} ({{ kind_labels.get(l.issue.kind, l.issue.kind) }}) {{ l.issue.title }} {{ l.locator or '' }}</li>{% endfor %}</ul></div>{% endif %}
+<div class="card"><h3 class="mt-0">Text ({{ (ev.text_status or '')|replace('_',' ') }}{% if ev.page_count %}, {{ ev.page_count }} page(s)/sheet(s){% endif %})</h3>
+  {% for t in ev.texts %}<h4 style="margin:10px 0 2px;">{{ t.unit }}</h4><pre style="white-space:pre-wrap;font-size:12px;">{{ t.text[:6000] }}{% if t.text|length > 6000 %}
+[... shown in part; the whole page is searched]{% endif %}</pre>{% else %}<p class="muted">No text could be read from this file (a scan, picture or unsupported format). It is filed whole.</p>{% endfor %}
+</div>
+{% endblock %}

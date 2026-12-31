@@ -883,6 +883,7 @@ def create_app():
     from filing_index import filing_index_bp
     from permanent_file import permanent_file_bp
     from filing_archive import filing_archive_bp
+    from audit_vault import audit_vault_bp
     from scan_views import scan_bp
     from tax import tax_bp
     from accounting import accounting_bp
@@ -943,6 +944,7 @@ def create_app():
     app.register_blueprint(filing_index_bp)
     app.register_blueprint(permanent_file_bp)
     app.register_blueprint(filing_archive_bp)
+    app.register_blueprint(audit_vault_bp)
     app.register_blueprint(scan_bp)
     app.register_blueprint(tax_bp)
     app.register_blueprint(accounting_bp)

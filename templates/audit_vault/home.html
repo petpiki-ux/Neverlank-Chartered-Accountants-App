@@ -1,0 +1,186 @@
+{% extends "base.html" %}
+{% block title %}Audit Vault - {{ engagement.client.name }} - {{ firm_name }}{% endblock %}
+{% block content %}
+{% set base = url_for('audit_vault.home', engagement_id=engagement.id) %}
+<div class="page-header">
+  <div>
+    <h1>Audit Vault</h1>
+    <div class="subtitle">{{ engagement.client.name }} - {{ engagement.type }}{% if engagement.period_label is defined and engagement.period_label %} - {{ engagement.period_label }}{% endif %}. Every document the audit rests on, searchable page by page, with the issues register and the requests list. <a href="{{ url_for('engagements.view_engagement', engagement_id=engagement.id) }}">Back to the engagement</a></div>
+  </div>
+</div>
+<div class="tabs" style="margin-bottom:14px;">
+  <a href="{{ base }}?tab=documents" class="{% if tab=='documents' %}active{% endif %}">Documents ({{ counts.docs }})</a>
+  <a href="{{ base }}?tab=search" class="{% if tab=='search' %}active{% endif %}">Search</a>
+  <a href="{{ base }}?tab=ask" class="{% if tab=='ask' %}active{% endif %}">Ask the evidence</a>
+  <a href="{{ base }}?tab=issues" class="{% if tab=='issues' %}active{% endif %}">Issues ({{ counts.issues }})</a>
+  <a href="{{ base }}?tab=requests" class="{% if tab=='requests' %}active{% endif %}">Requests ({{ counts.requests }})</a>
+  <a href="{{ base }}?tab=deliveries" class="{% if tab=='deliveries' %}active{% endif %}">Deliveries</a>
+  <a href="{{ base }}?tab=wording" class="{% if tab=='wording' %}active{% endif %}">Report wording check</a>
+</div>
+
+{% if tab == 'documents' %}
+<div class="card">
+  <h3 class="mt-0">File documents</h3>
+  <p class="muted" style="font-size:12.5px;">Choose files or a zip. Each is given a number (E-001, E-002...), read page by page, and checked against what is already filed: an exact duplicate is reported and <strong>not</strong> filed again. Reports we issue can be filed here too (tick "This is a report we issued").</p>
+  <form method="post" action="{{ url_for('audit_vault.upload', engagement_id=engagement.id) }}" enctype="multipart/form-data">
+    
+    <input type="file" name="files" multiple required>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;">
+      <input type="text" name="supplied_by" placeholder="Supplied by" style="width:200px;">
+      <input type="date" name="date_received" title="Date received">
+      <select name="category" style="width:auto;">{% for c in categories %}<option>{{ c }}</option>{% endfor %}</select>
+    </div>
+    <textarea name="notes" rows="2" placeholder="Note (optional)" style="margin-top:8px;"></textarea>
+    <label><input type="checkbox" name="is_report"> This is a report we issued</label><br>
+    <label><input type="checkbox" name="read_scans"> Read scanned pages (slower; needs the scan reader)</label><br>
+    <label><input type="checkbox" name="new_delivery"> Record this upload as one line in the Index of documents received</label>
+    <input type="text" name="delivery_description" placeholder="What the delivery contained (for the index)" style="margin-top:6px;">
+    <button class="btn gold" type="submit" style="margin-top:8px;">File</button>
+    <span class="muted" style="font-size:11.5px;"> Each upload is limited to 25 MB; a large bundle is filed with the importer (see tools/import_audit_bundle.py).</span>
+  </form>
+</div>
+<div class="card">
+  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+    <h3 class="mt-0">Documents filed</h3>
+    <div><a class="btn small secondary" href="{{ url_for('audit_vault.export', engagement_id=engagement.id, kind='index') }}">Index of documents received (Excel)</a></div>
+  </div>
+  <form method="get" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+    <input type="hidden" name="tab" value="documents">
+    <select name="category" style="width:auto;"><option value="">All categories</option>{% for c in categories %}<option {% if f_category==c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+    <input type="text" name="supplied_by" value="{{ f_supplied or '' }}" placeholder="Supplied by" style="width:180px;">
+    <button class="btn small secondary" type="submit">Filter</button>
+  </form>
+  {% if unreadable %}<p class="muted" style="font-size:12px;">{{ unreadable }} document(s) have no searchable text (scans, pictures or unsupported formats). They are filed whole; cite them by hand.</p>{% endif %}
+  {% if docs %}
+  <table><thead><tr><th>Ref</th><th>Document</th><th>Category</th><th>Supplied by</th><th>Received</th><th>Pages</th><th>Text</th></tr></thead><tbody>
+  {% for d in docs %}<tr>
+    <td>{{ d.ref_no }}</td>
+    <td><a href="{{ url_for('audit_vault.evidence_detail', engagement_id=engagement.id, evidence_id=d.id) }}">{{ d.title or d.original_filename }}</a>{% if d.is_report %} <span class="badge">Our report</span>{% endif %}<div class="muted" style="font-size:11px;">{{ d.original_filename }}</div></td>
+    <td>{{ d.category }}</td><td>{{ d.supplied_by or '' }}</td><td>{{ d.date_received.strftime('%d %b %Y') if d.date_received else '' }}</td>
+    <td>{{ d.page_count or '' }}</td><td class="muted">{{ (d.text_status or '')|replace('_',' ') }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}<div class="empty-state">Nothing filed yet.</div>{% endif %}
+</div>
+
+{% elif tab == 'search' %}
+<div class="card">
+  <form method="get" style="display:flex;gap:8px;flex-wrap:wrap;">
+    <input type="hidden" name="tab" value="search">
+    <input type="text" name="q" value="{{ q }}" placeholder='Words, or "an exact phrase" - every term must be on the same page' style="flex:1;min-width:260px;" autofocus>
+    <select name="category" style="width:auto;"><option value="">All categories</option>{% for c in categories %}<option>{{ c }}</option>{% endfor %}</select>
+    <button class="btn gold" type="submit">Search</button>
+  </form>
+  {% if q %}<p class="muted">{{ hits|length }} page(s) found.</p>
+  {% for h in hits %}<div style="border-top:1px solid #e5e5e5;padding:8px 0;">
+    <a href="{{ url_for('audit_vault.evidence_detail', engagement_id=engagement.id, evidence_id=h.evidence.id) }}"><strong>{{ h.cite }}</strong></a> - {{ h.evidence.original_filename }}
+    <span class="muted" style="font-size:11.5px;">({{ h.evidence.supplied_by or 'supplier not recorded' }})</span>
+    <div style="font-size:12.5px;margin-top:3px;">{{ h.snippet }}</div></div>{% endfor %}{% endif %}
+</div>
+
+{% elif tab == 'ask' %}
+<div class="card">
+  <h3 class="mt-0">Ask the evidence</h3>
+  <p class="muted" style="font-size:12.5px;">The app finds the pages; the AI then reads only those pages and answers with their references. It says what is missing rather than guessing. A person's say-so is called a statement, not proof.</p>
+  <form method="post" action="{{ url_for('audit_vault.ask', engagement_id=engagement.id) }}">
+    
+    <input type="text" name="question" value="{{ question or '' }}" placeholder="e.g. Who signed the resolution approving the legal costs?" required>
+    <button class="btn gold" type="submit" style="margin-top:8px;">Ask</button>
+  </form>
+  {% if result is defined %}
+    {% if result.status == 'ok' %}<div style="white-space:pre-wrap;margin-top:12px;">{{ result.answer }}</div>
+    {% elif result.status == 'not_configured' %}<p class="muted">The AI is not set up (no ANTHROPIC_API_KEY). The pages found are listed below.</p>
+    {% elif result.status == 'no_passages' %}<p class="muted">No page contains those words. Try fewer or different words.</p>
+    {% else %}<p style="color:#b00;">{{ result.answer }}</p>{% endif %}
+    {% for h in result.passages %}<div style="border-top:1px solid #e5e5e5;padding:6px 0;font-size:12.5px;"><strong>{{ h.cite }}</strong> {{ h.snippet }}</div>{% endfor %}
+  {% endif %}
+</div>
+
+{% elif tab == 'issues' %}
+<div class="card">
+  <h3 class="mt-0">Issues register <a class="btn small secondary" style="float:right;" href="{{ url_for('audit_vault.export', engagement_id=engagement.id, kind='issues') }}">Excel</a></h3>
+  <p class="muted" style="font-size:12.5px;">Findings, opinions, evidence limitations, queries and out-of-sync items, each tied to the documents behind it. <strong>Evidence is paperwork only</strong>: a finding with no document, or resting on statements alone, is flagged. An opinion must give its authority.</p>
+  <form method="post" action="{{ url_for('audit_vault.issue_add', engagement_id=engagement.id) }}">
+    
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <select name="kind" style="width:auto;">{% for k,l in issue_kinds %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select>
+      <input type="text" name="term" placeholder="Term of reference" style="width:180px;">
+      <input type="text" name="title" placeholder="Title" style="flex:1;min-width:220px;" required>
+    </div>
+    <textarea name="statement" rows="2" placeholder="What we say" style="margin-top:6px;"></textarea>
+    <input type="text" name="authority" placeholder="Authority (section, Article, case) - needed for an opinion" style="margin-top:6px;">
+    <button class="btn gold" type="submit" style="margin-top:6px;">Add issue</button>
+  </form>
+</div>
+{% for i in issues %}
+<div class="card">
+  <div><strong>{{ i.ref_no }}</strong> - {{ kind_labels.get(i.kind, i.kind) }}{% if i.term %} - {{ i.term }}{% endif %} - <em>{{ status_labels.get(i.status, i.status) }}</em></div>
+  <h4 style="margin:4px 0;">{{ i.title }}</h4>
+  {% if i.statement %}<div style="white-space:pre-wrap;font-size:13px;">{{ i.statement }}</div>{% endif %}
+  {% if i.authority %}<div class="muted" style="font-size:12px;">Authority: {{ i.authority }}</div>{% endif %}
+  {% for lvl, msg in flags.get(i.id, []) %}<div style="font-size:12px;color:{{ '#b00' if lvl=='problem' else '#8a6d00' }};">{{ '&#9888;'|safe }} {{ msg }}</div>{% endfor %}
+  <ul style="font-size:12.5px;">
+  {% for l in i.links %}<li>{% if l.basis == 'document' and l.evidence %}<a href="{{ url_for('audit_vault.evidence_detail', engagement_id=engagement.id, evidence_id=l.evidence.id) }}">{{ l.evidence.ref_no }}</a> {{ l.locator or '' }} - {{ l.evidence.original_filename }}{% else %}<em>Statement:</em>{% endif %} {{ l.note or '' }}
+    <form method="post" action="{{ url_for('audit_vault.issue_unlink', engagement_id=engagement.id, link_id=l.id) }}" class="inline"><button class="btn small secondary" type="submit">Remove</button></form></li>{% endfor %}
+  </ul>
+  <form method="post" action="{{ url_for('audit_vault.issue_link', engagement_id=engagement.id, issue_id=i.id) }}" style="display:flex;gap:6px;flex-wrap:wrap;">
+    
+    <select name="basis" style="width:auto;">{% for k,l in bases %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select>
+    <select name="evidence_id" style="width:auto;max-width:260px;"><option value="">(no file)</option>{% for e in all_evidence %}<option value="{{ e.id }}">{{ e.ref_no }} {{ (e.title or e.original_filename)[:40] }}</option>{% endfor %}</select>
+    <input type="text" name="locator" placeholder="Page / sheet" style="width:110px;">
+    <input type="text" name="note" placeholder="Note" style="flex:1;min-width:160px;">
+    <button class="btn small secondary" type="submit">Link</button>
+  </form>
+  <form method="post" action="{{ url_for('audit_vault.issue_update', engagement_id=engagement.id, issue_id=i.id) }}" style="margin-top:8px;">
+    
+    <input type="hidden" name="title" value="{{ i.title }}"><input type="hidden" name="kind" value="{{ i.kind }}"><input type="hidden" name="term" value="{{ i.term or '' }}">
+    <input type="hidden" name="statement" value="{{ i.statement or '' }}"><input type="hidden" name="authority" value="{{ i.authority or '' }}">
+    <select name="status" style="width:auto;">{% for k,l in issue_statuses %}<option value="{{ k }}" {% if i.status==k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+    <button class="btn small secondary" type="submit">Set status</button>
+  </form>
+</div>
+{% endfor %}
+
+{% elif tab == 'requests' %}
+<div class="card">
+  <h3 class="mt-0">Requests list</h3>
+  <form method="post" action="{{ url_for('audit_vault.request_add', engagement_id=engagement.id) }}" style="display:flex;gap:8px;flex-wrap:wrap;">
+    
+    <input type="text" name="to_party" placeholder="Asked of" style="width:200px;">
+    <input type="date" name="date_raised">
+    <input type="text" name="description" placeholder="What was asked for" style="flex:1;min-width:240px;" required>
+    <button class="btn gold" type="submit">Add</button>
+  </form>
+  {% if requests %}<table style="margin-top:10px;"><thead><tr><th>No.</th><th>To</th><th>Request</th><th>Raised</th><th>Status / answer</th></tr></thead><tbody>
+  {% for r in requests %}<tr><td>{{ r.seq }}</td><td>{{ r.to_party or '' }}</td><td>{{ r.description }}</td><td>{{ r.date_raised.strftime('%d %b %Y') if r.date_raised else '' }}</td>
+    <td><form method="post" action="{{ url_for('audit_vault.request_update', engagement_id=engagement.id, req_id=r.id) }}" style="display:flex;gap:4px;flex-wrap:wrap;">
+      
+      <select name="status" style="width:auto;">{% for k,l in request_statuses %}<option value="{{ k }}" {% if r.status==k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+      <input type="text" name="answer_note" value="{{ r.answer_note or '' }}" placeholder="Answer / note" style="min-width:160px;">
+      <button class="btn small secondary" type="submit">Save</button></form></td></tr>{% endfor %}
+  </tbody></table>{% endif %}
+  <p class="muted" style="font-size:12px;">A request with no reply is marked "No reply (limitation)". It is an evidence limitation, not a finding, unless you decide otherwise.</p>
+</div>
+
+{% elif tab == 'deliveries' %}
+<div class="card">
+  <h3 class="mt-0">Index of documents received</h3>
+  {% if deliveries %}<table><thead><tr><th>No.</th><th>Received</th><th>Supplied by</th><th>Document(s)</th><th>Prepared by</th><th>Note</th><th>Filed</th></tr></thead><tbody>
+  {% for d in deliveries %}<tr><td>{{ d.seq }}</td><td>{{ d.date_text or (d.date_received.strftime('%d %b %Y') if d.date_received else '') }}</td><td>{{ d.supplied_by or '' }}</td><td>{{ d.description or '' }}</td><td>{{ d.originator or '' }}</td><td>{{ d.note or '' }}</td>
+    <td>{% for e in d.evidence %}<a href="{{ url_for('audit_vault.evidence_detail', engagement_id=engagement.id, evidence_id=e.id) }}">{{ e.ref_no }}</a> {% endfor %}</td></tr>{% endfor %}
+  </tbody></table>{% else %}<div class="empty-state">No deliveries recorded.</div>{% endif %}
+</div>
+
+{% elif tab == 'wording' %}
+<div class="card">
+  <h3 class="mt-0">Report wording check</h3>
+  <p class="muted" style="font-size:12.5px;">Paste the text of a report or email that goes to Court. Any line using wording the firm does not allow is listed. Edit the list as needed (one phrase per line).</p>
+  <form method="post" action="{{ url_for('audit_vault.wording', engagement_id=engagement.id) }}">
+    
+    <textarea name="text" rows="10" placeholder="Paste text">{{ text or '' }}</textarea>
+    <textarea name="forbidden" rows="5" style="margin-top:6px;">{{ forbidden }}</textarea>
+    <button class="btn gold" type="submit" style="margin-top:6px;">Check</button>
+  </form>
+  {% if found is defined %}{% if found %}<ul>{% for phrase, n, line in found %}<li>Line {{ n }}: "<strong>{{ phrase }}</strong>" - {{ line }}</li>{% endfor %}</ul>{% else %}<p>No disallowed wording found.</p>{% endif %}{% endif %}
+</div>
+{% endif %}
+{% endblock %}
