@@ -157,6 +157,14 @@ check(login(oid).post(f"/engagements/{eid}/audit-vault/bulk/chunk", data={"uploa
 check(admin.get(f"/engagements/{eid}/audit-vault?tab=bulk").status_code == 200, "bulk page opens")
 check(admin.post(f"/engagements/{eid}/audit-vault/bulk/begin", data={"new_delivery": "1", "delivery_description": "Folder"}).get_json()["delivery_id"], "bulk begin records the delivery")
 
+# a zip sent through the chunk route is opened and each member filed
+zb = io.BytesIO()
+with zipfile.ZipFile(zb, "w") as z:
+    z.writestr("a/one.txt", "first zipped document about the drone survey"); z.writestr("b/two.txt", "second zipped document about rent"); z.writestr("a/dup.txt", "hello world minutes")
+zo = send("f" * 32, "pack.zip", zb.getvalue(), "pack.zip", step=len(zb.getvalue()) // 3 + 1)
+check(zo["status"] == "filed" and zo["filed"] == 2 and zo["duplicates"] == 1, "a zip sent in pieces is opened: 2 filed, 1 duplicate: " + str(zo))
+check(admin.get(f"/engagements/{eid}/audit-vault?tab=bulk").status_code == 200 and b"bv_files2" in admin.get(f"/engagements/{eid}/audit-vault?tab=bulk").data, "bulk page offers a file/zip picker")
+
 # importer: dry run changes nothing, real run files and dedupes
 sys.argv = ["x"]
 from tools import import_audit_bundle as imp
