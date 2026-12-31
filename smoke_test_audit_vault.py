@@ -119,6 +119,44 @@ check(out.get(f"/engagements/{eid}/audit-vault").status_code == 403, "a user not
 check(out.get(f"/engagements/{eid}/audit-vault/evidence/1/file").status_code == 403, "...and cannot download its files")
 check(admin.get(f"/engagements/{eid}/audit-vault/evidence/9999").status_code == 404, "unknown evidence is 404")
 
+
+# --- whole-folder upload in pieces
+import time, json as _json
+def send(uid, name, data, relpath, step=7):
+    out = None
+    for off in range(0, max(len(data), 1), step):
+        piece = data[off:off+step]
+        r = admin.post(f"/engagements/{eid}/audit-vault/bulk/chunk", data={"upload_id": uid, "name": name, "relpath": relpath, "offset": off, "total": len(data), "chunk": (io.BytesIO(piece), "piece"), "supplied_by": "Candit"},
+                       content_type="multipart/form-data")
+        out = r.get_json(force=True) if r.data else {}
+        out["_code"] = r.status_code
+    return out
+body = b"Agreement between Links and pawaTech, clause 4 leasing rate per sqm " * 3
+o = send("a" * 32, "agreement.txt", body, "Folder A/Leases/agreement.txt")
+check(o["_code"] == 200 and o["status"] == "filed", "chunked upload files the document: " + str(o))
+with app.app_context():
+    ev = AuditEvidence.query.filter_by(original_filename="agreement.txt").first()
+    check(ev is not None and ev.notes == "Folder: Folder A/Leases" and ev.size_bytes == len(body), "folder path recorded; whole file assembled")
+    evid = ev.id
+for _ in range(50):
+    with app.app_context():
+        st = db.session.get(AuditEvidence, evid).text_status
+    if st != "pending": break
+    time.sleep(0.2)
+check(st == "extracted", "pages read in the background after filing (status " + str(st) + ")")
+with app.app_context(): check(svc.search(eid, "pawaTech clause"), "the background-read text is searchable")
+o2 = send("b" * 32, "agreement copy.txt", body, "Folder B/agreement copy.txt")
+check(o2["status"] == "duplicate", "chunked duplicate is skipped")
+r = admin.post(f"/engagements/{eid}/audit-vault/bulk/chunk", data={"upload_id": "c" * 32, "name": "x.txt", "relpath": "x.txt", "offset": 0, "total": 20, "chunk": (io.BytesIO(b"12345"), "piece")}, content_type="multipart/form-data")
+check(r.get_json()["status"] == "partial", "first piece accepted as partial")
+r = admin.post(f"/engagements/{eid}/audit-vault/bulk/chunk", data={"upload_id": "c" * 32, "name": "x.txt", "relpath": "x.txt", "offset": 15, "total": 20, "chunk": (io.BytesIO(b"12345"), "piece")}, content_type="multipart/form-data")
+check(r.status_code == 409 and r.get_json()["have"] == 5, "a piece out of step is refused and says where to resume")
+o3 = send("d" * 32, "Thumbs.db", b"junk", "Thumbs.db")
+check(o3["status"] == "skipped", "system files are skipped")
+check(login(oid).post(f"/engagements/{eid}/audit-vault/bulk/chunk", data={"upload_id": "e" * 32, "name": "y.txt", "offset": 0, "total": 3, "chunk": (io.BytesIO(b"abc"), "piece")}, content_type="multipart/form-data").status_code == 403, "bulk upload refused for a user not on the engagement")
+check(admin.get(f"/engagements/{eid}/audit-vault?tab=bulk").status_code == 200, "bulk page opens")
+check(admin.post(f"/engagements/{eid}/audit-vault/bulk/begin", data={"new_delivery": "1", "delivery_description": "Folder"}).get_json()["delivery_id"], "bulk begin records the delivery")
+
 # importer: dry run changes nothing, real run files and dedupes
 sys.argv = ["x"]
 from tools import import_audit_bundle as imp

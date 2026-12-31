@@ -148,7 +148,8 @@ def find_duplicate(engagement_id, sha):
 
 
 def file_document(engagement, source_path, original_filename=None, *, upload_dir, supplied_by=None, date_received=None, doc_date=None,
-                  category="Other", title=None, notes=None, delivery_id=None, is_report=False, user_id=None, allow_scan=False, move=False):
+                  category="Other", title=None, notes=None, delivery_id=None, is_report=False, user_id=None, allow_scan=False, move=False,
+                  defer_text=False):
     """File one document under the engagement. An exact duplicate (same SHA-256) is NOT filed again: the existing item is returned with
     status 'duplicate', and nothing is changed. Returns Filed."""
     original_filename = clean_filename(original_filename or os.path.basename(source_path))
@@ -161,7 +162,10 @@ def file_document(engagement, source_path, original_filename=None, *, upload_dir
     target = os.path.join(upload_dir, stored)
     (shutil.move if move else shutil.copyfile)(source_path, target)
     ext = _ext(original_filename)
-    units, status, pages, _method = read_units(target, ext, allow_scan=allow_scan)
+    if defer_text:                       # big bundles: file now, read the pages afterwards (read_pending) so the request stays short
+        units, status, pages = [], "pending", None
+    else:
+        units, status, pages, _method = read_units(target, ext, allow_scan=allow_scan)
     ev = AuditEvidence(
         engagement_id=engagement.id, client_id=engagement.client_id, delivery_id=delivery_id, ref_no=next_evidence_ref(engagement.id),
         title=title or os.path.splitext(original_filename)[0][:300], original_filename=original_filename, stored_filename=stored, sha256=sha,
@@ -173,6 +177,25 @@ def file_document(engagement, source_path, original_filename=None, *, upload_dir
         db.session.add(AuditEvidenceText(evidence_id=ev.id, engagement_id=engagement.id, unit=label, text=text))
     db.session.commit()
     return Filed("filed", ev, "")
+
+
+def read_pending(evidence_id, upload_dir, allow_scan=False):
+    """Read the pages of a document filed with defer_text (or one whose reading failed) and store the text. Safe to run again."""
+    ev = db.session.get(AuditEvidence, evidence_id)
+    if ev is None:
+        return None
+    path = os.path.join(upload_dir, ev.stored_filename)
+    if not os.path.isfile(path):
+        ev.text_status = "error"
+        db.session.commit()
+        return ev
+    units, status, pages, _m = read_units(path, ev.ext, allow_scan=allow_scan)
+    AuditEvidenceText.query.filter_by(evidence_id=ev.id).delete()
+    for label, text in units:
+        db.session.add(AuditEvidenceText(evidence_id=ev.id, engagement_id=ev.engagement_id, unit=label, text=text))
+    ev.text_status, ev.page_count = status, pages
+    db.session.commit()
+    return ev
 
 
 def file_zip(engagement, zip_path, *, upload_dir, scratch_dir, **kw):

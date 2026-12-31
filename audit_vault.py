@@ -4,8 +4,11 @@ Lives under an engagement (/engagements/<id>/audit-vault). Access is the engagem
 lifting is in audit_vault_service.py, which the bulk importer (tools/import_audit_bundle.py) shares. Search and the checks are built into the
 app; the AI is used only by the optional "Ask the evidence" box, and only to read the passages the search found.
 """
+import json
 import os
+import re
 import shutil
+import threading
 import tempfile
 from datetime import date, datetime
 
@@ -74,6 +77,8 @@ def home(engagement_id):
         ctx.update(docs=query.order_by(AuditEvidence.ref_no).all(), f_category=cat, f_supplied=sup,
                    unreadable=AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id,
                                                           AuditEvidence.text_status.in_(["no_text_found", "error", "unsupported_format", "not_configured"])).count())
+    elif tab == "bulk":
+        ctx["pending"] = AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id, AuditEvidence.text_status == "pending").count()
     elif tab == "search":
         ctx["hits"] = svc.search(eng.id, q, category=request.args.get("category") or None) if q else []
     elif tab == "issues":
@@ -314,3 +319,127 @@ def export(engagement_id, kind):
     import io
     return send_file(io.BytesIO(data), as_attachment=True, download_name=f"{name} - {eng.client.name}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ------------------------------------------------------------------------------------------------------------------ whole-folder upload
+# The browser cuts each file into 8 MB pieces (under the 25 MB request limit) and sends them in order; the server appends them to a partial
+# file and, when the last piece arrives, files the document exactly as the normal upload does (exact duplicates are skipped). A piece that
+# arrives at the wrong place is refused with the size the server holds, so the browser can carry on from there after a dropped connection.
+MAX_BULK_FILE = 1024 * 1024 * 1024
+_READ_SLOTS = threading.Semaphore(2)          # at most two documents are read in the background at once
+SKIP_NAMES = {"thumbs.db", ".ds_store", "desktop.ini"}
+
+
+def _incoming_dir():
+    d = os.path.join(current_app.config["UPLOAD_FOLDER"], "audit_vault", "_incoming")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _read_in_background(app, evidence_ids, upload_dir, allow_scan):
+    def run():
+        with app.app_context():
+            for eid in evidence_ids:
+                with _READ_SLOTS:
+                    try:
+                        svc.read_pending(eid, upload_dir, allow_scan)
+                    except Exception:
+                        db.session.rollback()
+    threading.Thread(target=run, daemon=True).start()
+
+
+@audit_vault_bp.route("/bulk/begin", methods=["POST"])
+@login_required
+def bulk_begin(engagement_id):
+    """Optionally record the whole folder as one line of the Index of documents received. Returns {"delivery_id": n or null}."""
+    eng = _engagement(engagement_id)
+    delivery_id = None
+    if request.form.get("new_delivery"):
+        seq = (db.session.query(db.func.max(AuditDelivery.seq)).filter_by(engagement_id=eng.id).scalar() or 0) + 1
+        d = AuditDelivery(engagement_id=eng.id, seq=seq, date_received=_date(request.form.get("date_received")),
+                          supplied_by=(request.form.get("supplied_by") or "").strip()[:200] or None,
+                          description=(request.form.get("delivery_description") or "").strip() or None, created_by_id=current_user.id)
+        db.session.add(d)
+        db.session.commit()
+        delivery_id = d.id
+    return json.dumps({"delivery_id": delivery_id}), 200, {"Content-Type": "application/json"}
+
+
+@audit_vault_bp.route("/bulk/chunk", methods=["POST"])
+@login_required
+def bulk_chunk(engagement_id):
+    eng = _engagement(engagement_id)
+    def reply(obj, code=200):
+        return json.dumps(obj), code, {"Content-Type": "application/json"}
+    uid = re.sub(r"[^0-9a-f]", "", (request.form.get("upload_id") or "").lower())[:32]
+    name = svc.clean_filename(request.form.get("name") or "")
+    offset = request.form.get("offset", type=int)
+    total = request.form.get("total", type=int)
+    piece = request.files.get("chunk")
+    if not uid or offset is None or total is None or piece is None or total > MAX_BULK_FILE or total < 0:
+        return reply({"error": "bad request"}, 400)
+    if name.lower() in SKIP_NAMES or name.startswith("~$"):
+        return reply({"status": "skipped", "message": "system file ignored"})
+    part = os.path.join(_incoming_dir(), f"{current_user.id}_{eng.id}_{uid}.part")
+    have = os.path.getsize(part) if os.path.exists(part) else 0
+    if offset == 0 and have:
+        os.remove(part)
+        have = 0
+    if offset != have:
+        return reply({"error": "out of step", "have": have}, 409)
+    data = piece.read()
+    with open(part, "ab") as f:
+        f.write(data)
+    have += len(data)
+    if have > total:
+        os.remove(part)
+        return reply({"error": "file larger than announced"}, 400)
+    if have < total:
+        return reply({"status": "partial", "have": have})
+    # the last piece: file it
+    relpath = (request.form.get("relpath") or "").replace("\\", "/").strip("/")
+    folder = os.path.dirname(relpath)
+    notes = ("Folder: " + folder) if folder else None
+    delivery_id = request.form.get("delivery_id", type=int)
+    if delivery_id:
+        d = db.session.get(AuditDelivery, delivery_id)
+        if d is None or d.engagement_id != eng.id:
+            delivery_id = None
+    upload_dir = os.path.join(current_app.config["UPLOAD_FOLDER"], "audit_vault")
+    meta = dict(supplied_by=(request.form.get("supplied_by") or "").strip()[:200] or None, date_received=_date(request.form.get("date_received")),
+                category=request.form.get("category") or "Other", is_report=request.form.get("is_report") == "1", user_id=current_user.id,
+                notes=notes, delivery_id=delivery_id, defer_text=True, move=True)
+    scan = request.form.get("read_scans") == "1"
+    try:
+        if svc._ext(name) == "zip":
+            results = svc.file_zip(eng, part, upload_dir=upload_dir, scratch_dir=os.path.join(_incoming_dir(), f"z_{uid}"), **meta)
+        else:
+            results = [svc.file_document(eng, part, name, upload_dir=upload_dir, **meta)]
+    except Exception as exc:
+        db.session.rollback()
+        return reply({"error": f"could not be filed: {str(exc)[:150]}"}, 500)
+    finally:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        shutil.rmtree(os.path.join(_incoming_dir(), f"z_{uid}"), ignore_errors=True)
+    filed = [r for r in results if r.status == "filed"]
+    dups = [r for r in results if r.status == "duplicate"]
+    if filed:
+        _read_in_background(current_app._get_current_object(), [r.evidence.id for r in filed], upload_dir, scan)
+    first = (filed or dups)[0] if (filed or dups) else None
+    return reply({"status": "filed" if filed else "duplicate", "filed": len(filed), "duplicates": len(dups),
+                  "ref": first.evidence.ref_no if first else None, "message": dups[0].message if dups and not filed else ""})
+
+
+@audit_vault_bp.route("/bulk/read-pending", methods=["POST"])
+@login_required
+def bulk_read_pending(engagement_id):
+    """Read (again) every document still waiting to be read - after a restart, or for ones that failed."""
+    eng = _engagement(engagement_id)
+    ids = [e.id for e in AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id, AuditEvidence.text_status.in_(["pending", "error"])).all()]
+    if ids:
+        _read_in_background(current_app._get_current_object(), ids, os.path.join(current_app.config["UPLOAD_FOLDER"], "audit_vault"), False)
+    flash(f"Reading {len(ids)} document(s) in the background; refresh in a few minutes." if ids else "Nothing is waiting to be read.", "success")
+    return _back(eng)
