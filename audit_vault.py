@@ -24,6 +24,7 @@ from models import (AuditDelivery, AuditEvidence, AuditIssue, AuditIssueEvidence
                     REQUEST_STATUS_LABELS)
 import audit_vault_service as svc
 import audit_scope
+import audit_evidence_report as report
 import ocr_reader
 
 audit_vault_bp = Blueprint("audit_vault", __name__, url_prefix="/engagements/<int:engagement_id>/audit-vault")
@@ -97,6 +98,9 @@ def home(engagement_id):
                    unreadable=AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id,
                                                           AuditEvidence.text_status.in_(["no_text_found", "error", "unsupported_format", "not_configured"])).count(),
                    scan_reader=ocr_reader.status_summary())
+    elif tab == "report":
+        ctx.update(report=report.collect(eng), schedule=report.current_schedule(eng.id), choices=report.section_choices(), scope_colours=audit_scope.STATUS_COLOURS,
+                   queue=_JOBS.qsize(), partial=False)
     elif tab == "bulk":
         ctx["pending"] = AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id, AuditEvidence.text_status == "pending").count()
     elif tab == "search":
@@ -173,7 +177,15 @@ def evidence_detail(engagement_id, evidence_id):
     links = (AuditIssueEvidence.query.join(AuditIssue, AuditIssue.id == AuditIssueEvidence.issue_id)
              .filter(AuditIssueEvidence.evidence_id == ev.id, AuditIssue.engagement_id == eng.id).all())
     same = AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id, AuditEvidence.sha256 == ev.sha256, AuditEvidence.id != ev.id).all()
-    return render_template("audit_vault/evidence.html", engagement=eng, ev=ev, links=links, same=same, categories=EVIDENCE_CATEGORIES,
+    import json as _json
+    try:
+        _wn = _json.loads(ev.wp_note or "{}") or {}
+    except Exception:
+        _wn = {}
+    _labels = report.section_labels()
+    wp = {"code": ev.wp_code or "", "label": _labels.get(ev.wp_code or "", ""), "manual": (ev.wp_source or "") == "manual",
+          "why": _wn.get("why") or [], "passage": _wn.get("passage") or "", "unit": _wn.get("unit") or ""}
+    return render_template("audit_vault/evidence.html", wp=wp, wp_choices=report.section_choices(), engagement=eng, ev=ev, links=links, same=same, categories=EVIDENCE_CATEGORIES,
                            deliveries=AuditDelivery.query.filter_by(engagement_id=eng.id).order_by(AuditDelivery.seq).all(), kind_labels=ISSUE_KIND_LABELS,
                            scan_reader=ocr_reader.status_summary(), scope=audit_scope.explain(ev))
 
@@ -393,8 +405,16 @@ def _worker(app):
                 if job[0] == "read":
                     _STATE["current"] = eid
                     svc.read_pending(eid, job[2], job[3])
+                    _ev = db.session.get(AuditEvidence, eid)
+                    if _ev is not None:
+                        _DIRTY.add(_ev.engagement_id)
                 elif job[0] == "scope":
                     audit_scope.check_engagement(job[1])
+                    report.classify_engagement(job[1], only_unplaced=True)
+                    _DIRTY.add(job[1])
+                elif job[0] == "place":
+                    report.classify_engagement(job[1])
+                    _DIRTY.add(job[1])
                 _STATE["done"] += 1
             except Exception as exc:
                 db.session.rollback()
@@ -411,8 +431,32 @@ def _worker(app):
             finally:
                 _QUEUED.discard(eid)
                 _STATE["current"] = None
+                _refresh_reports()
                 db.session.remove()
         time.sleep(0.05)             # let page requests in between documents
+
+
+_DIRTY = set()                       # engagements whose running report (the Audit Evidence Schedule working paper) needs rebuilding
+_LAST_REPORT = {}
+REPORT_EVERY = 120                   # while a long queue is being read, refresh the working paper at most this often (seconds)
+
+
+def _refresh_reports():
+    """Rebuild the Audit Evidence Schedule of every engagement whose documents changed: as soon as the queue is empty, and every couple of
+    minutes while a long queue is still being read. Never raises - the reading must go on even if a refresh fails."""
+    now = time.time()
+    for eid in list(_DIRTY):
+        if not _JOBS.empty() and now - _LAST_REPORT.get(eid, 0) < REPORT_EVERY:
+            continue
+        _DIRTY.discard(eid)
+        try:
+            eng = db.session.get(Engagement, eid)
+            if eng is not None:
+                report.file_schedule(eng)
+                _LAST_REPORT[eid] = time.time()
+        except Exception:
+            db.session.rollback()
+            log.exception("audit vault: could not refresh the evidence schedule of engagement %s", eid)
 
 
 def _enqueue(app, jobs):
@@ -466,7 +510,8 @@ def progress(engagement_id):
     body = {"total": total, "pending": pending, "extracted": by.get("extracted", 0), "errors": by.get("error", 0),
             "unread": sum(by.get(k, 0) for k in ("no_text_found", "unsupported_format", "not_configured")),
             "queue": _JOBS.qsize(), "reading": cur, "worker_alive": bool(_STATE["thread"] and _STATE["thread"].is_alive()),
-            "scope": sc}
+            "scope": sc, "placed": AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id, AuditEvidence.wp_code.isnot(None),
+                                                                AuditEvidence.wp_code != report.UNALLOCATED).count()}
     return json.dumps(body), 200, {"Content-Type": "application/json", "Cache-Control": "no-store"}
 
 
@@ -609,3 +654,61 @@ def uploader(engagement_id):
     """The folder uploader in a window of its own, so it keeps sending while the rest of the app is used in another window."""
     eng = _engagement(engagement_id)
     return render_template("audit_vault/uploader.html", engagement=eng, categories=EVIDENCE_CATEGORIES, scan_reader=ocr_reader.status_summary())
+
+
+# ------------------------------------------------------------------------------------------------------------------ working papers and the running report
+@audit_vault_bp.route("/report/body")
+@login_required
+def report_body(engagement_id):
+    """Only the body of the running report - the page asks for this every few seconds while documents are being read."""
+    eng = _engagement(engagement_id)
+    by, _sc = _counts(eng)
+    return render_template("audit_vault/_report_body.html", engagement=eng, report=report.collect(eng), schedule=report.current_schedule(eng.id),
+                           scope_colours=audit_scope.STATUS_COLOURS, queue=_JOBS.qsize(), pending=by.get("pending", 0), partial=True)
+
+
+@audit_vault_bp.route("/report.docx")
+@login_required
+def report_download(engagement_id):
+    """The running report as a Word file built now (nothing is filed)."""
+    eng = _engagement(engagement_id)
+    buf = report.build_docx(eng, report.collect(eng))
+    return send_file(buf, as_attachment=True, download_name=f"Audit_Evidence_Schedule_{eng.id}_{date.today().isoformat()}.docx",
+                     mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+
+@audit_vault_bp.route("/report/file", methods=["POST"])
+@login_required
+def report_file(engagement_id):
+    """File the Audit Evidence Schedule under the engagement's Working Papers now (a new version when "freeze" is ticked)."""
+    eng = _engagement(engagement_id)
+    doc = report.file_schedule(eng, new_version=bool(request.form.get("freeze")), user_id=current_user.id)
+    flash(f"Audit Evidence Schedule filed under Working Papers (version {doc.version}). It is refreshed automatically as documents are read"
+          + (" - this version is now frozen; the next refresh will file a newer one." if request.form.get("freeze") else "."), "success")
+    return _back(eng, "report")
+
+
+@audit_vault_bp.route("/wp/place", methods=["POST"])
+@login_required
+def wp_place_all(engagement_id):
+    """Place every document in its working paper section again (sections chosen by hand are kept). Runs in the background."""
+    eng = _engagement(engagement_id)
+    _enqueue(current_app._get_current_object(), [("place", eng.id)])
+    flash("Placing the documents in their working paper sections in the background; the report updates when that is done.", "info")
+    return _back(eng, "report")
+
+
+@audit_vault_bp.route("/evidence/<int:evidence_id>/section", methods=["POST"])
+@login_required
+def evidence_section(engagement_id, evidence_id):
+    eng = _engagement(engagement_id)
+    ev = _evidence(eng, evidence_id)
+    code = (request.form.get("wp_code") or "").strip()
+    if code and code not in dict(report.section_choices()) and code != report.UNALLOCATED:
+        flash("That is not a section of the Filing Index.", "danger")
+    else:
+        report.set_section(ev, code)
+        _DIRTY.add(eng.id)
+        flash("Working paper section saved." if code else "The app will place this document itself.", "success")
+        _refresh_reports()
+    return redirect(url_for("audit_vault.evidence_detail", engagement_id=eng.id, evidence_id=ev.id))

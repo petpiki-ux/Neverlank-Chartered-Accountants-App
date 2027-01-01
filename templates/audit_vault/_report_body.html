@@ -1,0 +1,77 @@
+{# The running evidence report: shown as the Vault's "Running report" tab and fetched again every few seconds while documents are being read. #}
+{% set R = report %}
+<div id="rr_meta" data-pending="{{ pending if pending is defined else 0 }}" data-queue="{{ queue }}" data-total="{{ R.total }}"></div>
+<div class="card">
+  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;align-items:flex-start;">
+    <div>
+      <h3 class="mt-0">Running evidence report</h3>
+      <div class="muted" style="font-size:12.5px;">Up to {{ R.generated_at.strftime('%d %b %Y %H:%M') }} (Harare). It updates itself as documents are read.
+        {% if queue or (pending is defined and pending) %}<strong style="color:#8a6d00;">Reading now: {{ pending if pending is defined else queue }} document(s) still waiting.</strong>{% else %}Nothing is waiting to be read.{% endif %}</div>
+    </div>
+    <div>
+      <a class="btn small secondary" href="{{ url_for('audit_vault.report_download', engagement_id=engagement.id) }}">Download as Word</a>
+      <form method="post" action="{{ url_for('audit_vault.report_file', engagement_id=engagement.id) }}" class="inline"><button class="btn small gold" type="submit">Update the working paper now</button></form>
+    </div>
+  </div>
+  <div style="margin-top:10px;font-size:12.5px;">
+    {% if schedule %}<strong>Working Papers:</strong> Audit Evidence Schedule (ref. {{ schedule.reference }}), version {{ schedule.version }}, last refreshed {{ schedule.uploaded_at.strftime('%d %b %Y %H:%M') if schedule.uploaded_at else '' }} UTC -
+      <a href="{{ url_for('engagements.download_document', doc_id=schedule.id) }}">open the filed copy</a>
+      {% if schedule.reviewed_by_id or schedule.partner_signed_by_id %}<span style="color:#1b7f3b;">(reviewed/signed - the next refresh files a new version; this one stays as signed)</span>{% endif %}
+    {% else %}<strong>Working Papers:</strong> not filed yet. It is filed automatically when the first document has been read, or press "Update the working paper now".{% endif %}
+    <form method="post" action="{{ url_for('audit_vault.report_file', engagement_id=engagement.id) }}" class="inline" style="margin-left:10px;"><label style="font-size:12px;"><input type="checkbox" name="freeze" value="1"> File as a new version (freezes this one for review)</label> <button class="btn small secondary" type="submit">File</button></form>
+  </div>
+</div>
+
+<div class="card">
+  <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:13px;">
+    <div><strong style="font-size:22px;">{{ R.total }}</strong><br>documents</div>
+    <div><strong style="font-size:22px;color:#1b7f3b;">{{ R.counts.get('extracted', 0) }}</strong><br>read</div>
+    <div><strong style="font-size:22px;color:#8a6d00;">{{ R.counts.get('pending', 0) }}</strong><br>waiting</div>
+    <div><strong style="font-size:22px;color:#b00020;">{{ R.problems|length }}</strong><br>could not be read</div>
+    <div><strong style="font-size:22px;">{{ R.sections|rejectattr('code', 'equalto', 'N0000')|list|length }}</strong><br>working paper sections with evidence</div>
+    <div><strong style="font-size:22px;">{{ R.unplaced }}</strong><br>not placed yet</div>
+    <div><strong style="font-size:22px;color:{{ '#b00020' if R.gaps else '#1b7f3b' }};">{{ R.gaps|length if R.has_scope else '-' }}</strong><br>scope items with no document</div>
+    <div><strong style="font-size:22px;">{{ R.recent_count }}</strong><br>added in the last 24 h</div>
+  </div>
+  {% if R.recent %}<div class="muted" style="font-size:12px;margin-top:8px;">Latest: {% for d in R.recent[-8:] %}<a href="{{ url_for('audit_vault.evidence_detail', engagement_id=engagement.id, evidence_id=d.id) }}">{{ d.ref }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endif %}
+</div>
+
+<div class="card"><h3 class="mt-0">Evidence by working paper section</h3>
+  <p class="muted" style="font-size:12px;margin:0 0 6px;">Each document is placed in the Filing Index section it supports, from its name and what is on its pages. Open a document to move it to another section.
+    <form method="post" action="{{ url_for('audit_vault.wp_place_all', engagement_id=engagement.id) }}" class="inline"><button class="btn small secondary" type="submit">Place them all again</button></form></p>
+  {% if not R.sections %}<div class="empty-state">Nothing filed yet.</div>{% endif %}
+  {% for s in R.sections %}
+  <details data-code="{{ s.code }}" style="margin-bottom:6px;" {% if s.code == 'N0000' %}open{% endif %}>
+    <summary style="cursor:pointer;"><strong>{{ s.code }} {{ s.label }}</strong> <span class="muted">- {{ s.docs|length }} document(s), {{ s.read }} read</span></summary>
+    <table style="margin-top:6px;"><thead><tr><th>Ref</th><th>Document</th><th>Supplied / dated</th><th>Read</th><th>Scope</th><th>Key passage</th></tr></thead><tbody>
+    {% for d in s.docs %}<tr>
+      <td><a href="{{ url_for('audit_vault.evidence_detail', engagement_id=engagement.id, evidence_id=d.id) }}">{{ d.ref }}</a></td>
+      <td>{{ d.title or d.file }}{% if d.title and d.title != d.file and d.title != d.file.rsplit('.', 1)[0] %}<div class="muted" style="font-size:11px;">{{ d.file }}</div>{% endif %}{% if d.wp_manual %}<div class="muted" style="font-size:11px;">section chosen by hand</div>{% endif %}</td>
+      <td style="font-size:12px;">{{ d.supplied_by }}{% if d.supplied_by and d.date %}, {% endif %}{{ d.date }}</td>
+      <td style="font-size:12px;{% if d.status in ('error','no_text_found','unsupported_format','not_configured') %}color:#b00020;{% endif %}">{{ d.read }}{% if d.pages %} ({{ d.pages }}){% endif %}</td>
+      <td style="font-size:12px;color:{{ scope_colours.get(d.scope, '#999') }};">{{ d.scope_label }}</td>
+      <td style="font-size:12px;">{% if d.passage %}<span class="muted">{{ d.unit }}:</span> {{ d.passage }}{% elif d.error %}<span style="color:#b00020;">{{ d.error }}</span>{% endif %}</td>
+    </tr>{% endfor %}</tbody></table>
+  </details>
+  {% endfor %}
+</div>
+
+<div class="card"><h3 class="mt-0">Coverage of the scope</h3>
+  {% if not R.has_scope %}<p class="muted">Write the audit objective and scope on the engagement's Overview tab and each item will show here with the documents that cover it.</p>
+  {% else %}
+  <table><thead><tr><th>Scope item</th><th>Documents in scope</th><th>Possibly related</th><th>Position</th></tr></thead><tbody>
+  {% for i in R['items'] %}<tr><td style="font-size:12.5px;">{{ i.text[:260] }}<div class="muted" style="font-size:11px;">{{ i.source }}</div></td>
+    <td style="font-size:12px;">{{ i.full[:14]|join(', ') }}{% if i.full|length > 14 %} (+{{ i.full|length - 14 }}){% endif %}</td>
+    <td style="font-size:12px;">{{ i.partly[:10]|join(', ') }}{% if i.partly|length > 10 %} (+{{ i.partly|length - 10 }}){% endif %}</td>
+    <td>{% if i.state == 'covered' %}<span style="color:#1b7f3b;">Covered</span>{% elif i.state == 'partly' %}<span style="color:#8a6d00;">Partly</span>{% else %}<strong style="color:#b00020;">No document yet</strong>{% endif %}</td></tr>{% endfor %}
+  </tbody></table>{% endif %}
+</div>
+
+<div class="card"><h3 class="mt-0">Still outstanding</h3>
+  <strong>Not usable yet ({{ R.problems|length }})</strong>
+  {% if R.problems %}<ul style="margin:4px 0 10px 18px;font-size:12.5px;">{% for d in R.problems[:25] %}<li><a href="{{ url_for('audit_vault.evidence_detail', engagement_id=engagement.id, evidence_id=d.id) }}">{{ d.ref }}</a> {{ d.file }} - {{ d.error or d.read }}</li>{% endfor %}{% if R.problems|length > 25 %}<li>... and {{ R.problems|length - 25 }} more (Documents tab, "show only those")</li>{% endif %}</ul>{% else %}<p style="margin:4px 0 10px;">Every document has been read.</p>{% endif %}
+  <strong>Requests still open ({{ R.open_requests|length }})</strong>
+  {% if R.open_requests %}<ul style="margin:4px 0 10px 18px;font-size:12.5px;">{% for r in R.open_requests %}<li>No. {{ r.seq }}{% if r.to %} to {{ r.to }}{% endif %}{% if r.raised %} ({{ r.raised }}){% endif %}: {{ r.text }}</li>{% endfor %}</ul>{% else %}<p style="margin:4px 0 10px;">None.</p>{% endif %}
+  <strong>Findings with no evidence linked ({{ R.issues_without_evidence|length }})</strong>
+  {% if R.issues_without_evidence %}<ul style="margin:4px 0 0 18px;font-size:12.5px;">{% for i in R.issues_without_evidence %}<li>{{ i.ref }} - {{ i.title }}</li>{% endfor %}</ul>{% else %}<p style="margin:4px 0 0;">None.</p>{% endif %}
+</div>

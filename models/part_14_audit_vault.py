@@ -79,6 +79,9 @@ class AuditEvidence(db.Model):
     scope_score = db.Column(db.Integer)                               # 0-100, how much of the best-matching scope item the document covers
     scope_note = db.Column(db.Text)                                   # JSON: the scope items and words that matched
     scope_checked_at = db.Column(db.DateTime)
+    wp_code = db.Column(db.String(8), index=True)                     # the Filing Index section (N3100 ...) the document supports (audit_evidence_report.py); N0000 = not placed yet
+    wp_source = db.Column(db.String(8))                               # auto (placed by the app) / manual (chosen by a person, never overwritten)
+    wp_note = db.Column(db.Text)                                      # JSON: the phrases that placed it, and the key passage with its page
     uploaded_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
     uploaded_at = db.Column(db.DateTime, default=datetime.utcnow)
     texts = db.relationship("AuditEvidenceText", backref="evidence", lazy=True, cascade="all, delete-orphan")

@@ -389,6 +389,7 @@ def file_document(engagement, source_path, original_filename=None, *, upload_dir
     db.session.commit()
     if not defer_text:
         _scope_check(ev, engagement)
+        _wp_check(ev)
     return Filed("filed", ev, "")
 
 
@@ -400,6 +401,16 @@ def _scope_check(ev, engagement=None):
     except Exception:
         db.session.rollback()
         log.exception("audit vault: scope check of %s failed", getattr(ev, "ref_no", "?"))
+
+
+def _wp_check(ev):
+    """Place a document in a working paper section and keep the passage that put it there (audit_evidence_report.py). Never raises."""
+    try:
+        import audit_evidence_report
+        audit_evidence_report.classify_evidence(ev)
+    except Exception:
+        db.session.rollback()
+        log.exception("audit vault: placing %s in the working papers failed", getattr(ev, "ref_no", "?"))
 
 
 def read_pending(evidence_id, upload_dir, allow_scan=True):
@@ -423,6 +434,7 @@ def read_pending(evidence_id, upload_dir, allow_scan=True):
     db.session.commit()
     log.info("audit vault: read %s (%s) -> %s in %.1fs", ev.ref_no, ev.ext, status, time.time() - started)
     _scope_check(ev)
+    _wp_check(ev)
     return ev
 
 

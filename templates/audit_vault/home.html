@@ -15,6 +15,7 @@
   <a href="{{ base }}?tab=ask" class="{% if tab=='ask' %}active{% endif %}">Ask the evidence</a>
   <a href="{{ base }}?tab=issues" class="{% if tab=='issues' %}active{% endif %}">Issues ({{ counts.issues }})</a>
   <a href="{{ base }}?tab=requests" class="{% if tab=='requests' %}active{% endif %}">Requests ({{ counts.requests }})</a>
+  <a href="{{ base }}?tab=report" class="{% if tab=='report' %}active{% endif %}">Running report</a>
   <a href="{{ base }}?tab=deliveries" class="{% if tab=='deliveries' %}active{% endif %}">Deliveries</a>
   <a href="{{ base }}?tab=wording" class="{% if tab=='wording' %}active{% endif %}">Report wording check</a>
 </div>
@@ -98,18 +99,37 @@
     <span>(read with {{ 'Claude' if scan_reader.will_use == 'claude' else 'Tesseract' }}; the text is marked "read from picture" and names and figures must be checked against the file)</span>
     {% else %}<strong>No scan reader is set up on the server</strong> (add ANTHROPIC_API_KEY on Render, and check OCR_ENGINE is not "off"); until then scans are filed whole and cited by hand.{% endif %}</p>{% endif %}
   {% if docs %}
-  <table><thead><tr><th>Ref</th><th>Document</th><th>Category</th><th>Supplied by</th><th>Received</th><th>Pages</th><th>Scope</th><th>Text</th></tr></thead><tbody>
+  <table><thead><tr><th>Ref</th><th>Document</th><th>Category</th><th>Supplied by</th><th>Received</th><th>Pages</th><th>Scope</th><th>Working paper</th><th>Text</th></tr></thead><tbody>
   {% for d in docs %}<tr>
     <td>{{ d.ref_no }}</td>
     <td><a href="{{ url_for('audit_vault.evidence_detail', engagement_id=engagement.id, evidence_id=d.id) }}">{{ d.title or d.original_filename }}</a>{% if d.is_report %} <span class="badge">Our report</span>{% endif %}<div class="muted" style="font-size:11px;">{{ d.original_filename }}</div></td>
     <td>{{ d.category }}</td><td>{{ d.supplied_by or '' }}</td><td>{{ d.date_received.strftime('%d %b %Y') if d.date_received else '' }}</td>
     <td>{{ d.page_count or '' }}</td>
     <td style="font-size:11.5px;white-space:nowrap;">{% if d.scope_status %}<span style="color:{{ scope_colours.get(d.scope_status, '#777') }};font-weight:600;">{{ scope_labels.get(d.scope_status, d.scope_status) }}</span>{% if d.scope_status in ('in_scope','related','excluded') %} <span class="muted">{{ d.scope_score }}%</span>{% endif %}{% else %}<span class="muted">-</span>{% endif %}</td>
+    <td style="font-size:11.5px;white-space:nowrap;">{% if d.wp_code and d.wp_code != 'N0000' %}{{ d.wp_code }}{% else %}<span class="muted">-</span>{% endif %}</td>
     <td class="muted" style="font-size:12px;">{{ (d.text_status or '')|replace('_',' ') }}{% if d.text_error %}<div style="color:#b00020;font-size:11px;max-width:320px;">{{ d.text_error }}</div>{% endif %}</td></tr>{% endfor %}
   </tbody></table>
   {% else %}<div class="empty-state">Nothing filed yet.</div>{% endif %}
 </div>
 
+{% elif tab == 'report' %}
+<div id="report_body">{% include 'audit_vault/_report_body.html' %}</div>
+<script>
+(function(){
+  var box = document.getElementById('report_body'), url = {{ url_for('audit_vault.report_body', engagement_id=engagement.id)|tojson }}, busy = false;
+  function open_codes(){ var o = {}; box.querySelectorAll('details[data-code]').forEach(function(d){ o[d.getAttribute('data-code')] = d.open; }); return o; }
+  function refresh(){
+    if (busy || document.hidden) return; busy = true;
+    fetch(url, {credentials: 'same-origin', cache: 'no-store'}).then(function(r){ return r.ok ? r.text() : null; }).then(function(html){
+      busy = false; if (!html) return;
+      var keep = open_codes(), y = window.scrollY; box.innerHTML = html;
+      box.querySelectorAll('details[data-code]').forEach(function(d){ var c = d.getAttribute('data-code'); if (c in keep) d.open = keep[c]; });
+      window.scrollTo(0, y);
+    }).catch(function(){ busy = false; });
+  }
+  setInterval(refresh, 10000);
+})();
+</script>
 {% elif tab == 'bulk' %}
 <div class="card">
   <h3 class="mt-0">Upload a whole folder</h3>

@@ -288,7 +288,8 @@ def _add_missing_columns():
         ] + partner_signoff_cols,
         "regulatory_notice": [("text_source", "VARCHAR(20)")],
         # Audit Vault: why a document could not be read, and the check against the engagement scope (audit_scope.py)
-        "audit_evidence": [("text_error", "VARCHAR(300)"), ("scope_status", "VARCHAR(16)"), ("scope_score", "INTEGER"), ("scope_note", "TEXT"), ("scope_checked_at", "DATETIME")],
+        "audit_evidence": [("text_error", "VARCHAR(300)"), ("scope_status", "VARCHAR(16)"), ("scope_score", "INTEGER"), ("scope_note", "TEXT"), ("scope_checked_at", "DATETIME"),
+                          ("wp_code", "VARCHAR(8)"), ("wp_source", "VARCHAR(8)"), ("wp_note", "TEXT")],
         "client": [("bankers", "TEXT"), ("principal_activities", "TEXT"), ("jurisdiction", "VARCHAR(120)"), ("reporting_currency", "VARCHAR(8)"), ("share_class", "VARCHAR(60)"), ("authorised_shares", "INTEGER"), ("issued_shares", "INTEGER"), ("share_par_value", "FLOAT"), ("shareholder_loan_terms", "TEXT"), ("company_number", "VARCHAR(80)"), ("logo_filename", "VARCHAR(255)"), ("cover_primary", "VARCHAR(6)"), ("cover_accent", "VARCHAR(6)"), ("tin_number", "VARCHAR(40)"), ("vat_number", "VARCHAR(40)"), ("created_by_id", "INTEGER"),
                    # d63: the decision to accept the client lives on the client (NULL = not yet carried over; see _migrate_client_acceptance_decisions)
                    ("acceptance_decision", "VARCHAR(30)"), ("acceptance_decision_notes", "TEXT"), ("acceptance_decided_by_id", "INTEGER"), ("acceptance_decided_at", "DATETIME")],
