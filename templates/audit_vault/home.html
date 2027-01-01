@@ -18,6 +18,31 @@
   <a href="{{ base }}?tab=deliveries" class="{% if tab=='deliveries' %}active{% endif %}">Deliveries</a>
   <a href="{{ base }}?tab=wording" class="{% if tab=='wording' %}active{% endif %}">Report wording check</a>
 </div>
+<div id="av_prog" class="card" style="display:none;padding:8px 12px;margin-bottom:12px;font-size:12.5px;">
+  <div><strong>Reading the filed documents in the background.</strong> <span id="av_prog_txt"></span></div>
+  <div style="background:#eee;height:8px;border-radius:4px;margin-top:6px;"><div id="av_prog_bar" style="background:#c9a227;height:8px;width:0;border-radius:4px;"></div></div>
+  <div class="muted" style="font-size:11.5px;margin-top:4px;">You can keep using the app; pages become searchable as they are read. This bar updates itself.</div>
+</div>
+<script>
+(function(){
+  var url = {{ url_for('audit_vault.progress', engagement_id=engagement.id)|tojson }}, box=document.getElementById('av_prog'), lastPending=null;
+  function tick(){
+    fetch(url,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json();}).then(function(j){
+      var done=j.total-j.pending;
+      if(j.pending>0){
+        box.style.display='block';
+        document.getElementById('av_prog_txt').textContent = done+' of '+j.total+' read'+(j.errors?', '+j.errors+' could not be read':'')+(j.reading?'. Now reading '+j.reading:'')+'.';
+        document.getElementById('av_prog_bar').style.width=(100*done/Math.max(j.total,1))+'%';
+        lastPending=j.pending; setTimeout(tick,4000);
+      } else {
+        if(lastPending){ box.style.display='block'; document.getElementById('av_prog_txt').textContent='Finished: '+j.extracted+' readable, '+(j.errors+j.unread)+' with no text. Refresh the page to see the results.'; document.getElementById('av_prog_bar').style.width='100%'; lastPending=null; }
+        else { setTimeout(tick,30000); }
+      }
+    }).catch(function(){ setTimeout(tick,15000); });
+  }
+  tick();
+})();
+</script>
 
 {% if tab == 'documents' %}
 <div class="card">
@@ -45,9 +70,26 @@
     <h3 class="mt-0">Documents filed</h3>
     <div><a class="btn small secondary" href="{{ url_for('audit_vault.export', engagement_id=engagement.id, kind='index') }}">Index of documents received (Excel)</a></div>
   </div>
+  <div style="border:1px solid #e5e5e5;border-radius:6px;padding:8px 10px;margin-bottom:10px;font-size:12.5px;">
+    <strong>Against the scope</strong>
+    {% if scope_items or scope_limits %}
+      ({{ scope_items }} scope item(s){% if scope_limits %}, {{ scope_limits }} exclusion(s){% endif %} from the Overview tab):
+      {% for k in ['in_scope','related','no_link','excluded','unread'] %}<a href="{{ base }}?tab=documents&scope={{ k }}" style="color:{{ scope_colours[k] }};margin-right:10px;">{{ scope_labels[k] }}: {{ scope_counts.get(k, 0) }}</a>{% endfor %}
+      <a href="{{ base }}?tab=documents&scope=unchecked" style="margin-right:10px;">Not checked: {{ scope_counts.get('unchecked', 0) }}</a>
+      <form method="post" action="{{ url_for('audit_vault.scope_check_all', engagement_id=engagement.id) }}" class="inline"><button class="btn small secondary" type="submit">Check all against the scope</button></form>
+      <div class="muted" style="font-size:11.5px;margin-top:3px;">The app matches each document's words with each scope item (no AI) and shows which item and words matched. It is a guide for sorting a large bundle; relevance is still your call.</div>
+    {% else %}
+      <span class="muted">No audit objective or scope has been written yet, so documents cannot be checked against it. Write them on the engagement's Overview tab (Audit objective &amp; scope), then come back and press "Check all against the scope".</span>
+    {% endif %}
+  </div>
+  {% if error_groups %}<div style="border:1px solid #f0d0d0;background:#fff8f8;border-radius:6px;padding:8px 10px;margin-bottom:10px;font-size:12.5px;">
+    <strong>Why some documents could not be read</strong> (<a href="{{ base }}?tab=documents&status=problem">show only those</a>):
+    <ul style="margin:4px 0 0 18px;">{% for msg, n in error_groups %}<li>{{ n }} &times; {{ msg }}</li>{% endfor %}</ul></div>{% endif %}
   <form method="get" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
     <input type="hidden" name="tab" value="documents">
     <select name="category" style="width:auto;"><option value="">All categories</option>{% for c in categories %}<option {% if f_category==c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+    <select name="scope" style="width:auto;"><option value="">Any scope result</option>{% for k in ['in_scope','related','no_link','excluded','unread'] %}<option value="{{ k }}" {% if f_scope==k %}selected{% endif %}>{{ scope_labels[k] }}</option>{% endfor %}<option value="unchecked" {% if f_scope=='unchecked' %}selected{% endif %}>Not checked</option></select>
+    <select name="status" style="width:auto;"><option value="">All documents</option><option value="problem" {% if f_status=='problem' %}selected{% endif %}>Only those with no text</option></select>
     <input type="text" name="supplied_by" value="{{ f_supplied or '' }}" placeholder="Supplied by" style="width:180px;">
     <button class="btn small secondary" type="submit">Filter</button>
   </form>
@@ -56,12 +98,14 @@
     <span>(read with {{ 'Claude' if scan_reader.will_use == 'claude' else 'Tesseract' }}; the text is marked "read from picture" and names and figures must be checked against the file)</span>
     {% else %}<strong>No scan reader is set up on the server</strong> (add ANTHROPIC_API_KEY on Render, and check OCR_ENGINE is not "off"); until then scans are filed whole and cited by hand.{% endif %}</p>{% endif %}
   {% if docs %}
-  <table><thead><tr><th>Ref</th><th>Document</th><th>Category</th><th>Supplied by</th><th>Received</th><th>Pages</th><th>Text</th></tr></thead><tbody>
+  <table><thead><tr><th>Ref</th><th>Document</th><th>Category</th><th>Supplied by</th><th>Received</th><th>Pages</th><th>Scope</th><th>Text</th></tr></thead><tbody>
   {% for d in docs %}<tr>
     <td>{{ d.ref_no }}</td>
     <td><a href="{{ url_for('audit_vault.evidence_detail', engagement_id=engagement.id, evidence_id=d.id) }}">{{ d.title or d.original_filename }}</a>{% if d.is_report %} <span class="badge">Our report</span>{% endif %}<div class="muted" style="font-size:11px;">{{ d.original_filename }}</div></td>
     <td>{{ d.category }}</td><td>{{ d.supplied_by or '' }}</td><td>{{ d.date_received.strftime('%d %b %Y') if d.date_received else '' }}</td>
-    <td>{{ d.page_count or '' }}</td><td class="muted">{{ (d.text_status or '')|replace('_',' ') }}</td></tr>{% endfor %}
+    <td>{{ d.page_count or '' }}</td>
+    <td style="font-size:11.5px;white-space:nowrap;">{% if d.scope_status %}<span style="color:{{ scope_colours.get(d.scope_status, '#777') }};font-weight:600;">{{ scope_labels.get(d.scope_status, d.scope_status) }}</span>{% if d.scope_status in ('in_scope','related','excluded') %} <span class="muted">{{ d.scope_score }}%</span>{% endif %}{% else %}<span class="muted">-</span>{% endif %}</td>
+    <td class="muted" style="font-size:12px;">{{ (d.text_status or '')|replace('_',' ') }}{% if d.text_error %}<div style="color:#b00020;font-size:11px;max-width:320px;">{{ d.text_error }}</div>{% endif %}</td></tr>{% endfor %}
   </tbody></table>
   {% else %}<div class="empty-state">Nothing filed yet.</div>{% endif %}
 </div>
@@ -69,6 +113,8 @@
 {% elif tab == 'bulk' %}
 <div class="card">
   <h3 class="mt-0">Upload a whole folder</h3>
+  <p style="margin:0 0 8px;"><a class="btn gold" href="{{ base }}/uploader" target="avUploader" onclick="window.open(this.href,'avUploader','width=900,height=760'); return false;">Open the uploader in its own window</a>
+    <span class="muted" style="font-size:12px;">Recommended for a big bundle: it keeps sending (three files at a time) while you use the rest of the app in this window. Leaving a page that is uploading here stops the upload.</span></p>
   <p class="muted" style="font-size:12.5px;">Pick a folder, or individual files and zips (a zip is opened on the server and each document in it filed): everything is sent in 8 MB pieces and filed (no 25 MB limit; a file can be up to 1 GB). Exact duplicates are not filed again. Pages are read in the background after filing, so large files appear at once and become searchable shortly after. Keep this page open until it says it has finished. If the connection drops, press Start again with the same folder: files already filed are reported as duplicates and skipped.</p>
   <div style="display:flex;gap:10px;flex-wrap:wrap;">
     <input type="text" id="bv_by" placeholder="Supplied by" style="width:200px;">

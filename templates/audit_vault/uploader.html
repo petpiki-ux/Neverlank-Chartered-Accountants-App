@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Upload window - Audit Vault - {{ engagement.client.name }} - {{ firm_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div>
+  <h1>Audit Vault upload window</h1>
+  <div class="subtitle">{{ engagement.client.name }}. Keep this window open while files are sent; use the rest of the app in your other window. <a href="{{ url_for('audit_vault.home', engagement_id=engagement.id) }}?tab=documents" target="_blank">Open the Documents tab</a></div>
+</div></div>
+<div class="card">
+  <p class="muted" style="font-size:12.5px;">Pick a folder, or files and zips (up to 1 GB each). Files are sent in 8 MB pieces, <strong>three files at a time</strong>, and filed straight away; the pages are then read by the server in the background, one document after another, so it does not slow the app. Exact duplicates are not filed again. If the connection drops, the piece is retried; if this window is closed, files not yet sent are not sent (those already sent stay filed) - choose the folder again and the ones already filed are skipped as duplicates.</p>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;">
+    <input type="text" id="up_by" placeholder="Supplied by" style="width:200px;">
+    <input type="date" id="up_date" title="Date received">
+    <select id="up_cat" style="width:auto;">{% for c in categories %}<option>{{ c }}</option>{% endfor %}</select>
+  </div>
+  <input type="text" id="up_desc" placeholder="One line for the Index of documents received (leave empty to skip the index line)" style="margin-top:8px;">
+  <label><input type="checkbox" id="up_report"> These are reports we issued</label><br>
+  <label><input type="checkbox" id="up_scan" checked> Read scanned pages and pictures so they can be searched{% if not (scan_reader and scan_reader.will_use) %} <strong style="color:#b00020;">(no scan reader is set up on the server: scans will be filed whole)</strong>{% endif %}</label><br>
+  <div style="margin-top:8px;"><strong>A folder:</strong> <input type="file" id="up_folder" webkitdirectory directory multiple></div>
+  <div style="margin-top:4px;"><strong>Or files / zips:</strong> <input type="file" id="up_files" multiple></div>
+  <div style="margin-top:8px;"><button class="btn gold" type="button" id="up_go">Start</button> <button class="btn secondary" type="button" id="up_retry" style="display:none;">Send the failed ones again</button> <span id="up_sum" class="muted"></span></div>
+  <div style="background:#eee;height:10px;border-radius:5px;margin-top:8px;"><div id="up_bar" style="background:#c9a227;height:10px;width:0;border-radius:5px;"></div></div>
+  <div id="up_read" class="muted" style="font-size:12px;margin-top:6px;"></div>
+  <pre id="up_log" style="max-height:340px;overflow:auto;font-size:11.5px;margin-top:8px;"></pre>
+</div>
+<script>
+(function(){
+  var base = {{ url_for('audit_vault.home', engagement_id=engagement.id)|tojson }}, progressUrl = {{ url_for('audit_vault.progress', engagement_id=engagement.id)|tojson }};
+  var CH = 8*1024*1024, PAR = 3, $ = function(i){return document.getElementById(i);};
+  var skip = /^(thumbs\.db|\.ds_store|desktop\.ini)$/i, running = false, failed = [], allFiles = [];
+  function log(t){ var l=$('up_log'); l.textContent += t+'\n'; l.scrollTop=l.scrollHeight; }
+  function rid(){ var a=new Uint8Array(16); crypto.getRandomValues(a); return Array.prototype.map.call(a,function(b){return ('0'+b.toString(16)).slice(-2);}).join(''); }
+  async function post(url, fd){ var r = await fetch(url,{method:'POST',body:fd,credentials:'same-origin'}); var j={}; try{ j=await r.json(); }catch(e){} j._code=r.status; return j; }
+  window.addEventListener('beforeunload', function(e){ if(running){ e.preventDefault(); e.returnValue='Files are still being sent.'; return e.returnValue; } });
+  function pick(){ return Array.prototype.filter.call(Array.prototype.slice.call($('up_folder').files).concat(Array.prototype.slice.call($('up_files').files)), function(f){ var n=f.name; return !skip.test(n) && n.indexOf('~$')!==0 && n[0]!=='.'; }); }
+  async function sendOne(f, did, st){
+    var rel=f.webkitRelativePath||f.name, id=rid(), off=0, tries=0;
+    if(f.size>1024*1024*1024){ log('TOO LARGE (over 1 GB), not sent: '+rel); return 'failed'; }
+    while(true){
+      var end=Math.min(off+CH,f.size), fd=new FormData();
+      fd.append('upload_id',id); fd.append('name',f.name); fd.append('relpath',rel); fd.append('offset',off); fd.append('total',f.size);
+      fd.append('supplied_by',$('up_by').value); fd.append('date_received',$('up_date').value); fd.append('category',$('up_cat').value);
+      fd.append('is_report',$('up_report').checked?'1':'0'); fd.append('read_scans',$('up_scan').checked?'1':'0'); fd.append('delivery_id',did);
+      fd.append('chunk', f.slice(off,end), 'piece');
+      var j; try{ j = await post(base+'/bulk/chunk', fd); }catch(e){ j={_code:0,error:'network'}; }
+      if(j._code===200){
+        tries=0; st.sent+=end-off; $('up_bar').style.width=(100*st.sent/Math.max(st.total,1))+'%';
+        if(j.status==='partial'){ off=end; continue; }
+        if(j.status==='filed'){ st.filed+=j.filed; st.dup+=j.duplicates; log('filed '+(j.ref||'')+'  '+rel+(j.duplicates?' ('+j.duplicates+' duplicate(s) in zip skipped)':'')); }
+        else if(j.status==='duplicate'){ st.dup++; log('duplicate  '+rel+'  '+(j.message||'')); } else { log('skipped  '+rel); }
+        return 'ok';
+      } else if(j._code===409 && typeof j.have==='number' && tries<5){ tries++; off=j.have; }
+      else if(tries<5){ tries++; await new Promise(function(r){setTimeout(r,2000*tries);}); }
+      else { log('FAILED  '+rel+'  '+(j.error||('HTTP '+j._code))); return 'failed'; }
+    }
+  }
+  async function run(files){
+    running=true; $('up_go').disabled=true; $('up_retry').style.display='none'; failed=[];
+    var st={total:files.reduce(function(a,f){return a+f.size;},0), sent:0, filed:0, dup:0}, idx=0, done=0;
+    var fd0=new FormData(); fd0.append('supplied_by',$('up_by').value); fd0.append('date_received',$('up_date').value);
+    if($('up_desc').value.trim()){ fd0.append('new_delivery','1'); fd0.append('delivery_description',$('up_desc').value); }
+    var b = await post(base+'/bulk/begin', fd0), did = b.delivery_id || '';
+    async function lane(){
+      while(idx<files.length){
+        var f=files[idx++]; $('up_sum').textContent = 'Sending '+Math.min(done+PAR,files.length)+' of '+files.length+' ...';
+        var r = await sendOne(f, did, st); if(r!=='ok') failed.push(f); done++;
+        $('up_sum').textContent = done+' of '+files.length+' sent';
+      }
+    }
+    var lanes=[]; for(var k=0;k<PAR;k++) lanes.push(lane()); await Promise.all(lanes);
+    running=false; $('up_go').disabled=false;
+    $('up_sum').textContent = 'Finished: '+st.filed+' filed, '+st.dup+' duplicates, '+failed.length+' failed.';
+    log('Finished. The server is now reading the pages; progress is shown below and in the Documents tab.');
+    if(failed.length) $('up_retry').style.display='inline-block';
+  }
+  $('up_go').onclick = function(){ var files=pick(); if(!files.length){ alert('Choose a folder, or some files, first.'); return; } $('up_log').textContent=''; allFiles=files; run(files); };
+  $('up_retry').onclick = function(){ if(failed.length) run(failed.slice()); };
+  function poll(){
+    fetch(progressUrl,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json();}).then(function(j){
+      $('up_read').textContent = j.total ? ('On the server: '+j.total+' filed, '+(j.total-j.pending)+' read'+(j.pending?', '+j.pending+' waiting to be read':'')+(j.errors?', '+j.errors+' could not be read':'')+(j.reading?'. Reading '+j.reading:'')+'.') : '';
+      setTimeout(poll, j.pending||running ? 4000 : 20000);
+    }).catch(function(){ setTimeout(poll,15000); });
+  }
+  poll();
+})();
+</script>
+{% endblock %}

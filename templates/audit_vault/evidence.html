@@ -21,8 +21,17 @@
     <button class="btn gold" type="submit">Save</button>
   </form>
 </div>
+<div class="card"><h3 class="mt-0">Against the audit scope</h3>
+  <div><span style="color:{{ scope.colour }};font-weight:600;">{{ scope.label }}</span>{% if scope.status in ('in_scope','related','excluded') %} ({{ scope.score }}%){% endif %}
+    <form method="post" action="{{ url_for('audit_vault.evidence_scope', engagement_id=engagement.id, evidence_id=ev.id) }}" class="inline" style="margin-left:8px;"><button class="btn small secondary" type="submit">Check again</button></form></div>
+  {% for m in scope.matches %}<div style="font-size:12.5px;margin-top:6px;border-left:3px solid #c9a227;padding-left:8px;"><strong>{{ m.pct }}%</strong> of: {{ m.text }}<div class="muted" style="font-size:11.5px;">{{ m.source }} - words found: {{ m.words|join(', ') }}</div></div>{% endfor %}
+  {% if scope.note %}<div style="font-size:12.5px;color:#8a6d00;margin-top:6px;">{{ scope.note }}</div>{% endif %}
+  {% if scope.status == 'no_scope' %}<div class="muted" style="font-size:12px;margin-top:4px;">No audit objective or scope has been written for this engagement (Overview tab), so there is nothing to check against.</div>{% endif %}
+  <div class="muted" style="font-size:11.5px;margin-top:6px;">Words, not meaning, are matched, and no AI is used; it is a guide for sorting, and relevance is your call.</div>
+</div>
 {% if links %}<div class="card"><h3 class="mt-0">Issues resting on this document</h3><ul>{% for l in links %}<li>{{ l.issue.ref_no }} ({{ kind_labels.get(l.issue.kind, l.issue.kind) }}) {{ l.issue.title }} {{ l.locator or '' }}</li>{% endfor %}</ul></div>{% endif %}
 <div class="card"><h3 class="mt-0">Text ({{ (ev.text_status or '')|replace('_',' ') }}{% if ev.page_count %}, {{ ev.page_count }} page(s)/sheet(s){% endif %})</h3>
+  {% if ev.text_error %}<p style="color:#b00020;font-size:12.5px;margin:0 0 8px;"><strong>Why it could not be read:</strong> {{ ev.text_error }}</p>{% endif %}
   <form method="post" action="{{ url_for('audit_vault.evidence_reread', engagement_id=engagement.id, evidence_id=ev.id) }}" style="margin-bottom:8px;">
     <button class="btn small secondary" type="submit">Read again (scanned pages included)</button>
     <span class="muted" style="font-size:12px;">{% if scan_reader and scan_reader.will_use %}Scan reader: {{ 'Claude' if scan_reader.will_use == 'claude' else 'Tesseract' }}.{% else %}No scan reader is set up on the server, so scanned pages cannot be read yet.{% endif %}</span>

@@ -8,7 +8,10 @@ import json
 import os
 import re
 import shutil
+import logging
+import queue
 import threading
+import time
 import tempfile
 from datetime import date, datetime
 
@@ -20,6 +23,7 @@ from models import (AuditDelivery, AuditEvidence, AuditIssue, AuditIssueEvidence
                     ISSUE_KINDS, ISSUE_STATUSES, REQUEST_STATUSES, DEFAULT_FORBIDDEN_WORDING, ISSUE_KIND_LABELS, ISSUE_STATUS_LABELS,
                     REQUEST_STATUS_LABELS)
 import audit_vault_service as svc
+import audit_scope
 import ocr_reader
 
 audit_vault_bp = Blueprint("audit_vault", __name__, url_prefix="/engagements/<int:engagement_id>/audit-vault")
@@ -71,10 +75,24 @@ def home(engagement_id):
     if tab == "documents":
         query = AuditEvidence.query.filter_by(engagement_id=eng.id)
         cat, sup = request.args.get("category") or "", (request.args.get("supplied_by") or "").strip()
+        f_scope, f_status = request.args.get("scope") or "", request.args.get("status") or ""
         if cat:
             query = query.filter_by(category=cat)
         if sup:
             query = query.filter(AuditEvidence.supplied_by.ilike(f"%{sup}%"))
+        if f_scope == "unchecked":
+            query = query.filter(AuditEvidence.scope_status.is_(None))
+        elif f_scope:
+            query = query.filter(AuditEvidence.scope_status == f_scope)
+        if f_status == "problem":
+            query = query.filter(AuditEvidence.text_status.in_(["error", "no_text_found", "unsupported_format", "not_configured"]))
+        _resume_pending(current_app._get_current_object(), eng)
+        by, sc = _counts(eng)
+        groups = {msg: n for msg, n in db.session.query(AuditEvidence.text_error, db.func.count(AuditEvidence.id)).filter(
+            AuditEvidence.engagement_id == eng.id, AuditEvidence.text_error.isnot(None)).group_by(AuditEvidence.text_error).all()}
+        prof = audit_scope.build_profile(eng)
+        ctx.update(scope_counts=sc, status_counts=by, error_groups=sorted(groups.items(), key=lambda kv: -kv[1])[:8], scope_labels=audit_scope.STATUS_LABELS,
+                   scope_colours=audit_scope.STATUS_COLOURS, scope_items=len(prof["items"]), scope_limits=len(prof["limits"]), f_scope=f_scope, f_status=f_status)
         ctx.update(docs=query.order_by(AuditEvidence.ref_no).all(), f_category=cat, f_supplied=sup,
                    unreadable=AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id,
                                                           AuditEvidence.text_status.in_(["no_text_found", "error", "unsupported_format", "not_configured"])).count(),
@@ -157,7 +175,7 @@ def evidence_detail(engagement_id, evidence_id):
     same = AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id, AuditEvidence.sha256 == ev.sha256, AuditEvidence.id != ev.id).all()
     return render_template("audit_vault/evidence.html", engagement=eng, ev=ev, links=links, same=same, categories=EVIDENCE_CATEGORIES,
                            deliveries=AuditDelivery.query.filter_by(engagement_id=eng.id).order_by(AuditDelivery.seq).all(), kind_labels=ISSUE_KIND_LABELS,
-                           scan_reader=ocr_reader.status_summary())
+                           scan_reader=ocr_reader.status_summary(), scope=audit_scope.explain(ev))
 
 
 @audit_vault_bp.route("/evidence/<int:evidence_id>/update", methods=["POST"])
@@ -343,16 +361,113 @@ def _incoming_dir():
     return d
 
 
-def _read_in_background(app, evidence_ids, upload_dir, allow_scan):
-    def run():
+# ---------------------------------------------------------------------------------------------------- the background worker
+# ONE worker thread reads documents one after another, so the pages of the app stay quick while a big bundle is read (before, every
+# document got its own thread and they competed with the page requests). The queue lives in memory; a document that was waiting when the
+# server restarted (a deploy) is still 'pending' in the database and is put back in the queue the next time the Vault is opened
+# (_resume_pending), so nothing stays stuck.
+log = logging.getLogger(__name__)
+_JOBS = queue.Queue()
+_QUEUED = set()                      # evidence ids waiting or being read
+_STATE = {"thread": None, "current": None, "done": 0, "failed": 0, "since": None}
+_LOCK = threading.Lock()
+
+
+def _upload_dir():
+    return os.path.join(current_app.config["UPLOAD_FOLDER"], "audit_vault")
+
+
+def _worker(app):
+    while True:
+        try:
+            job = _JOBS.get(timeout=30)
+        except queue.Empty:
+            with _LOCK:
+                if _JOBS.empty():
+                    _STATE["thread"], _STATE["current"] = None, None
+                    return
+            continue
+        eid = job[1] if job[0] == "read" else None
         with app.app_context():
-            for eid in evidence_ids:
-                with _READ_SLOTS:
+            try:
+                if job[0] == "read":
+                    _STATE["current"] = eid
+                    svc.read_pending(eid, job[2], job[3])
+                elif job[0] == "scope":
+                    audit_scope.check_engagement(job[1])
+                _STATE["done"] += 1
+            except Exception as exc:
+                db.session.rollback()
+                _STATE["failed"] += 1
+                log.exception("audit vault: background job %s failed", job[:2])
+                if eid:
                     try:
-                        svc.read_pending(eid, upload_dir, allow_scan)
+                        ev = db.session.get(AuditEvidence, eid)
+                        if ev is not None:
+                            ev.text_status, ev.text_error = "error", ("The reader stopped on this file: " + str(exc))[:300]
+                            db.session.commit()
                     except Exception:
                         db.session.rollback()
-    threading.Thread(target=run, daemon=True).start()
+            finally:
+                _QUEUED.discard(eid)
+                _STATE["current"] = None
+                db.session.remove()
+        time.sleep(0.05)             # let page requests in between documents
+
+
+def _enqueue(app, jobs):
+    with _LOCK:
+        for j in jobs:
+            if j[0] == "read":
+                if j[1] in _QUEUED:
+                    continue
+                _QUEUED.add(j[1])
+            _JOBS.put(j)
+        if _STATE["thread"] is None or not _STATE["thread"].is_alive():
+            _STATE["since"] = _STATE["since"] or time.time()
+            t = threading.Thread(target=_worker, args=(app,), daemon=True, name="audit-vault-reader")
+            _STATE["thread"] = t
+            t.start()
+
+
+def _read_in_background(app, evidence_ids, upload_dir, allow_scan):
+    _enqueue(app, [("read", eid, upload_dir, allow_scan) for eid in evidence_ids])
+
+
+def _resume_pending(app, eng):
+    """Put back in the queue every document of this engagement still 'pending' that the worker does not know about (after a restart)."""
+    ids = [e.id for e in AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id, AuditEvidence.text_status == "pending").all() if e.id not in _QUEUED]
+    if ids:
+        _read_in_background(app, ids, _upload_dir(), True)
+    return len(ids)
+
+
+def _counts(eng):
+    rows = db.session.query(AuditEvidence.text_status, db.func.count(AuditEvidence.id)).filter_by(engagement_id=eng.id).group_by(AuditEvidence.text_status).all()
+    by = {(k or "unknown"): n for k, n in rows}
+    srows = db.session.query(AuditEvidence.scope_status, db.func.count(AuditEvidence.id)).filter_by(engagement_id=eng.id).group_by(AuditEvidence.scope_status).all()
+    sc = {(k or "unchecked"): n for k, n in srows}
+    return by, sc
+
+
+@audit_vault_bp.route("/progress")
+@login_required
+def progress(engagement_id):
+    """JSON for the progress bar: how many documents are waiting / read / unreadable and what the reader is doing."""
+    eng = _engagement(engagement_id)
+    _resume_pending(current_app._get_current_object(), eng)
+    by, sc = _counts(eng)
+    total = sum(by.values())
+    pending = by.get("pending", 0)
+    cur = None
+    if _STATE["current"]:
+        ev = db.session.get(AuditEvidence, _STATE["current"])
+        cur = (ev.ref_no + " " + ev.original_filename[:60]) if ev is not None and ev.engagement_id == eng.id else "a document of another engagement"
+    body = {"total": total, "pending": pending, "extracted": by.get("extracted", 0), "errors": by.get("error", 0),
+            "unread": sum(by.get(k, 0) for k in ("no_text_found", "unsupported_format", "not_configured")),
+            "queue": _JOBS.qsize(), "reading": cur, "worker_alive": bool(_STATE["thread"] and _STATE["thread"].is_alive()),
+            "scope": sc}
+    return json.dumps(body), 200, {"Content-Type": "application/json", "Cache-Control": "no-store"}
 
 
 @audit_vault_bp.route("/bulk/begin", methods=["POST"])
@@ -463,3 +578,34 @@ def evidence_reread(engagement_id, evidence_id):
     _read_in_background(current_app._get_current_object(), [ev.id], os.path.join(current_app.config["UPLOAD_FOLDER"], "audit_vault"), True)
     flash(f"{ev.ref_no} is being read again, scanned pages included; refresh this page in a minute.", "success")
     return redirect(url_for("audit_vault.evidence_detail", engagement_id=eng.id, evidence_id=ev.id))
+
+
+@audit_vault_bp.route("/scope/check", methods=["POST"])
+@login_required
+def scope_check_all(engagement_id):
+    """Check every filed document against the engagement's scope (runs in the background worker)."""
+    eng = _engagement(engagement_id)
+    prof = audit_scope.build_profile(eng)
+    if prof["empty"]:
+        flash("Write the audit objective and scope on the engagement's Overview tab first; there is nothing to check against yet.", "error")
+        return _back(eng)
+    _enqueue(current_app._get_current_object(), [("scope", eng.id)])
+    flash("Checking every document against the scope in the background; refresh in a minute.", "success")
+    return _back(eng)
+
+
+@audit_vault_bp.route("/evidence/<int:evidence_id>/scope", methods=["POST"])
+@login_required
+def evidence_scope(engagement_id, evidence_id):
+    eng = _engagement(engagement_id)
+    ev = _evidence(eng, evidence_id)
+    audit_scope.check_evidence(ev, engagement=eng)
+    return redirect(url_for("audit_vault.evidence_detail", engagement_id=eng.id, evidence_id=ev.id))
+
+
+@audit_vault_bp.route("/uploader")
+@login_required
+def uploader(engagement_id):
+    """The folder uploader in a window of its own, so it keeps sending while the rest of the app is used in another window."""
+    eng = _engagement(engagement_id)
+    return render_template("audit_vault/uploader.html", engagement=eng, categories=EVIDENCE_CATEGORIES, scan_reader=ocr_reader.status_summary())

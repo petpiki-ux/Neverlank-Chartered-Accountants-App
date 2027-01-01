@@ -74,6 +74,11 @@ class AuditEvidence(db.Model):
     notes = db.Column(db.Text)
     text_status = db.Column(db.String(24))                            # extracted, no_text_found, unsupported_format, error
     page_count = db.Column(db.Integer)
+    text_error = db.Column(db.String(300))                            # why the text could not be read (shown on the page), blank when it could
+    scope_status = db.Column(db.String(16))                           # in_scope / related / no_link / excluded / no_scope (audit_scope.py); blank = not checked
+    scope_score = db.Column(db.Integer)                               # 0-100, how much of the best-matching scope item the document covers
+    scope_note = db.Column(db.Text)                                   # JSON: the scope items and words that matched
+    scope_checked_at = db.Column(db.DateTime)
     uploaded_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
     uploaded_at = db.Column(db.DateTime, default=datetime.utcnow)
     texts = db.relationship("AuditEvidenceText", backref="evidence", lazy=True, cascade="all, delete-orphan")

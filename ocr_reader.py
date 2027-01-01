@@ -26,7 +26,7 @@ import shutil
 import subprocess
 import tempfile
 
-IMAGE_EXTENSIONS = {"jpg", "jpeg", "png"}
+IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "tif", "tiff", "bmp", "webp", "gif"}
 SCANNABLE_EXTENSIONS = IMAGE_EXTENSIONS | {"pdf"}
 DEFAULT_MODEL = _resolve_model(os.environ.get("ANTHROPIC_MODEL"))
 MAX_PAGES = int(os.environ.get("OCR_MAX_PAGES", "20"))      # pages read per document; the rest are noted as not read
@@ -102,21 +102,61 @@ def _prepare(img):
     return img
 
 
+def _render_pdf_pages(filepath, numbers):
+    """[(page_no, PIL image)] for the given 1-based pages. pypdfium2 draws a page directly (fast, small memory); pdfplumber is the fallback."""
+    out = []
+    try:
+        import pypdfium2 as pdfium
+        pdf = pdfium.PdfDocument(filepath)
+        try:
+            for n in numbers:
+                if 1 <= n <= len(pdf):
+                    page = pdf[n - 1]
+                    try:
+                        out.append((n, _prepare(page.render(scale=RENDER_DPI / 72.0).to_pil())))
+                    finally:
+                        page.close()
+        finally:
+            pdf.close()
+        return out
+    except Exception:
+        out = []
+    import pdfplumber
+    with pdfplumber.open(filepath) as pdf:
+        for n in numbers:
+            if 1 <= n <= len(pdf.pages):
+                out.append((n, _prepare(pdf.pages[n - 1].to_image(resolution=RENDER_DPI).original)))
+    return out
+
+
+def _pdf_page_count(filepath):
+    try:
+        import pypdfium2 as pdfium
+        pdf = pdfium.PdfDocument(filepath)
+        try:
+            return len(pdf)
+        finally:
+            pdf.close()
+    except Exception:
+        import pdfplumber
+        with pdfplumber.open(filepath) as pdf:
+            return len(pdf.pages)
+
+
 def page_images(filepath, max_pages=None):
-    """(list of PIL images, total page count) for a PDF or an image file. ([], 0) when it cannot be opened."""
-    from PIL import Image
+    """(list of PIL images, total page count) for a PDF or an image file (a multi-page TIFF gives one image per page).
+    ([], 0) when it cannot be opened."""
+    from PIL import Image, ImageSequence
     max_pages = max_pages or MAX_PAGES
     ext = filepath.rsplit(".", 1)[-1].lower() if "." in filepath else ""
     try:
         if ext in IMAGE_EXTENSIONS:
-            return [_prepare(Image.open(filepath))], 1
-        import pdfplumber
-        out = []
-        with pdfplumber.open(filepath) as pdf:
-            total = len(pdf.pages)
-            for page in pdf.pages[:max_pages]:
-                out.append(_prepare(page.to_image(resolution=RENDER_DPI).original))
-        return out, total
+            im = Image.open(filepath)
+            frames = [_prepare(f.copy()) for i, f in enumerate(ImageSequence.Iterator(im)) if i < max_pages]
+            total = getattr(im, "n_frames", 1)
+            return (frames or [_prepare(im)]), total
+        total = _pdf_page_count(filepath)
+        return [img for _n, img in _render_pdf_pages(filepath, range(1, min(total, max_pages) + 1))], total
     except Exception:
         return [], 0
 
@@ -250,12 +290,9 @@ def read_pages(filepath, page_numbers, max_pages=None):
     wanted = wanted[:max_pages]
     images, nums = [], []
     try:
-        import pdfplumber
-        with pdfplumber.open(filepath) as pdf:
-            for n in wanted:
-                if n <= len(pdf.pages):
-                    images.append(_prepare(pdf.pages[n - 1].to_image(resolution=RENDER_DPI).original))
-                    nums.append(n)
+        for n, img in _render_pdf_pages(filepath, wanted):
+            images.append(img)
+            nums.append(n)
     except Exception:
         images = []
     if not images:

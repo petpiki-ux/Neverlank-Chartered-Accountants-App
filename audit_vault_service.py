@@ -10,6 +10,7 @@ import hashlib
 import io
 import os
 import re
+import logging
 import shutil
 import time
 import uuid
@@ -26,7 +27,7 @@ MAX_READ_SECONDS = 75           # a workbook is read for at most this long; what
 MAX_SHEET_ROWS = 50000          # a ledger can be long; beyond this the rest of the sheet is not indexed (the file itself is kept whole)
 MAX_UNIT_CHARS = 200000         # one page / sheet of text kept for search
 TEXT_EXTENSIONS = {"txt", "csv", "md", "log", "eml", "json", "xml", "html", "htm"}
-READABLE = {"pdf", "docx", "xlsx", "xlsm", "pptx"} | TEXT_EXTENSIONS
+READABLE = {"pdf", "docx", "xlsx", "xlsm", "xls", "pptx", "rtf"} | TEXT_EXTENSIONS
 STOPWORDS = {"the", "a", "an", "of", "and", "or", "to", "in", "on", "for", "is", "was", "by", "with", "at", "as", "it", "be", "this", "that", "from"}
 
 
@@ -52,38 +53,157 @@ def clean_filename(name):
 # --------------------------------------------------------------------------------------------------------------- reading a file
 SCAN_LABEL = " (read from picture)"
 MIN_PAGE_CHARS = 40             # a PDF page with fewer letters/digits than this is treated as a picture of a page and read as a scan
-SCANNED_EXTENSIONS = ("png", "jpg", "jpeg")
+SCANNED_EXTENSIONS = ("png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp", "gif")
+log = logging.getLogger(__name__)
 
 
-def read_units(path, ext, allow_scan=True):
+class ReadProblem(Exception):
+    """A file that cannot be read, with the reason in words a person can act on (shown on the page)."""
+
+
+def _sniff(path):
+    """What the file really is, from its first bytes: 'pdf', 'zip' (docx/xlsx/pptx/zip), 'ole2' (old Word/Excel or a password-protected
+    Office file), 'text' or 'other'."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(1100)
+    except OSError:
+        return "other"
+    if b"%PDF" in head[:1100]:
+        return "pdf"
+    if head[:2] == b"PK":
+        return "zip"
+    if head[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        return "ole2"
+    if head and all(b in (9, 10, 13) or 32 <= b < 127 or b >= 128 for b in head[:400]):
+        return "text"
+    return "other"
+
+
+def _friendly(exc, ext):
+    """A short reason for an unexpected failure."""
+    msg = f"{type(exc).__name__}: {str(exc)}".strip()[:200]
+    low = msg.lower()
+    if "password" in low or "encrypted" in low:
+        return "Password-protected: remove the password and upload it again."
+    if "memory" in low:
+        return "Too large to read in one go (out of memory); split the file."
+    if "badzip" in low or "not a zip" in low or "zipfile" in low:
+        return f"Not a valid .{ext} file (damaged, or another format with the wrong name)."
+    return msg
+
+
+def _pdf_pages_text(path):
+    """[(page_no, text)], page_count. pypdfium2 (a C library, about 20 times faster) first; pdfplumber as the fallback."""
+    if _sniff(path) != "pdf":
+        kind = _sniff(path)
+        raise ReadProblem("Not a PDF file" + (" (it is an Office file with a .pdf name)" if kind in ("zip", "ole2") else "") + "; open it and save it again as PDF.")
+    try:
+        import pypdfium2 as pdfium
+        pdf = pdfium.PdfDocument(path)
+        try:
+            out = []
+            for i in range(len(pdf)):
+                page = pdf[i]
+                try:
+                    tp = page.get_textpage()
+                    try:
+                        t = tp.get_text_bounded() or ""
+                    finally:
+                        tp.close()
+                finally:
+                    page.close()
+                out.append((i + 1, t.replace("\r\n", "\n").strip()))
+            return out, len(out)
+        finally:
+            pdf.close()
+    except Exception as exc:
+        if "password" in str(exc).lower():
+            raise ReadProblem("Password-protected PDF: remove the password and upload it again.")
+        first = exc
+    try:
+        import pdfplumber
+        out = []
+        with pdfplumber.open(path) as pdf:
+            for i, page in enumerate(pdf.pages, start=1):
+                out.append((i, (page.extract_text() or "").strip()))
+        return out, len(out)
+    except Exception as exc:
+        if "password" in str(exc).lower() or "encrypt" in str(exc).lower():
+            raise ReadProblem("Password-protected PDF: remove the password and upload it again.")
+        raise ReadProblem("Damaged or unreadable PDF (" + str(first)[:90] + "); if it opens on your computer, print it to PDF again and upload that.")
+
+
+def _xls_units(path):
+    """Units of an old .xls workbook (read with xlrd)."""
+    import xlrd
+    units, total = [], 0
+    book = xlrd.open_workbook(path, on_demand=True)
+    try:
+        for sh in book.sheets():
+            lines, first = [], None
+            for r in range(min(sh.nrows, MAX_SHEET_ROWS)):
+                cells = [str(v).strip() for v in sh.row_values(r) if v not in (None, "") and str(v).strip()]
+                if not cells:
+                    continue
+                if first is None:
+                    first = r + 1
+                lines.append(f"{r + 1}: " + " | ".join(cells))
+                total += 1
+                if len(lines) >= ROWS_PER_UNIT:
+                    units.append((f"Sheet: {sh.name} rows {first}-{r + 1}", "\n".join(lines)[:MAX_UNIT_CHARS]))
+                    lines, first = [], None
+                if total >= MAX_WORKBOOK_ROWS:
+                    break
+            if lines:
+                units.append((f"Sheet: {sh.name}" if not any(u[0].startswith(f"Sheet: {sh.name} rows") for u in units) else f"Sheet: {sh.name} rows {first}-end", "\n".join(lines)[:MAX_UNIT_CHARS]))
+        return units, len(book.sheets())
+    finally:
+        book.release_resources()
+
+
+def read_units(path, ext, allow_scan=True, errors=None):
     """[(unit_label, text)], status, page_count, method. A PDF is read page by page so a search result can cite the page; a workbook sheet
-    by sheet; a Word or text file as one unit. A PDF page with no text of its own (a scanned page) and a JPG/PNG are passed to the scan
-    reader when allowed; text read that way is labelled 'p.3 (read from picture)' so nobody mistakes it for the file's own text."""
+    by sheet (blocks of rows); a Word or text file as one unit. A PDF page with no text of its own (a scanned page) and a picture file are
+    passed to the scan reader when allowed; text read that way is labelled 'p.3 (read from picture)' so nobody mistakes it for the file's own
+    text. When a file cannot be read, the reason is appended to `errors` (a list) in words a person can act on."""
     ext = (ext or "").lower()
+    errors = errors if errors is not None else []
     units, status, pages, method = [], "unsupported_format", None, None
     blank_pages = []
     try:
+        kind = _sniff(path)
         if ext == "pdf":
-            import pdfplumber
-            with pdfplumber.open(path) as pdf:
-                pages = len(pdf.pages)
-                for i, page in enumerate(pdf.pages, start=1):
-                    t = (page.extract_text() or "").strip()
-                    if len(re.sub(r"\s+", "", t)) >= MIN_PAGE_CHARS:
+            page_texts, pages = _pdf_pages_text(path)
+            for i, t in page_texts:
+                if len(re.sub(r"\s+", "", t)) >= MIN_PAGE_CHARS:
+                    units.append((f"p.{i}", t[:MAX_UNIT_CHARS]))
+                else:
+                    blank_pages.append(i)
+                    if t:                                      # a stamp or page number: keep it, the page may still be read below
                         units.append((f"p.{i}", t[:MAX_UNIT_CHARS]))
-                    else:
-                        blank_pages.append(i)
-                        if t:                                  # a stamp or page number: keep it, the page may still be read below
-                            units.append((f"p.{i}", t[:MAX_UNIT_CHARS]))
             status = "extracted" if units else "no_text_found"
             method = "text" if units else None
         elif ext in SCANNED_EXTENSIONS:
             pages, status = 1, "no_text_found"
+        elif ext == "doc":
+            status = "unsupported_format"
+            errors.append("Old Word .doc format cannot be read: open it in Word and Save As .docx, then upload that.")
+        elif ext in ("docx", "pptx") and kind == "ole2":
+            status = "error"
+            errors.append(f"Password-protected or an old-format file with a .{ext} name: open it in Office, remove the password / Save As .{ext}.")
         elif ext == "docx":
             import file_text_extraction as fte
             t, status, pages = fte.extract_docx_text(path)
             if t.strip():
                 units = [("all", t[:MAX_UNIT_CHARS * 4])]
+            method = "text" if units else None
+        elif ext == "xls" or (ext in ("xlsx", "xlsm") and kind == "ole2"):
+            try:
+                units, pages = _xls_units(path)
+            except Exception as exc:
+                raise ReadProblem("Could not open this Excel file (" + ("password-protected" if "password" in str(exc).lower() or "encrypt" in str(exc).lower() else str(exc)[:90]) + "); open it in Excel and Save As .xlsx.")
+            status = "extracted" if units else "no_text_found"
             method = "text" if units else None
         elif ext in ("xlsx", "xlsm"):
             import openpyxl
@@ -128,6 +248,8 @@ def read_units(path, ext, allow_scan=True):
                 wb.close()
             status = "extracted" if units else "no_text_found"
             method = "text" if units else None
+            if not units:
+                errors.append("The workbook has no saved values (for example it was made by a program and never opened in Excel): open it in Excel and save it again.")
         elif ext == "pptx":
             import file_text_extraction as fte
             t, status, pages = fte.extract_pptx_text(path)
@@ -141,8 +263,27 @@ def read_units(path, ext, allow_scan=True):
                 units, status, method = [("all", t[:MAX_UNIT_CHARS * 5])], "extracted", "text"
             else:
                 status = "no_text_found"
-    except Exception:
+        elif ext == "rtf":
+            with open(path, "r", encoding="latin-1", errors="replace") as f:
+                t = re.sub(r"\\[a-z]+-?\d* ?|[{}]", " ", f.read())
+            t = re.sub(r"\s+", " ", t).strip()
+            if t:
+                units, status, method = [("all", t[:MAX_UNIT_CHARS * 2])], "extracted", "text"
+            else:
+                status = "no_text_found"
+        else:
+            status = "unsupported_format"
+            errors.append(f"The .{ext or '?'} format cannot be read by the app; the file is kept whole and can be cited by hand.")
+    except ReadProblem as rp:
         units, status = [], "error"
+        errors.append(str(rp))
+        log.warning("audit vault: %s could not be read: %s", os.path.basename(path), rp)
+    except Exception as exc:
+        units, status = [], "error"
+        errors.append(_friendly(exc, ext))
+        log.exception("audit vault: %s could not be read", os.path.basename(path))
+    if status == "no_text_found" and ext == "pdf" and not blank_pages and pages == 0:
+        errors.append("The PDF has no pages.")
     if not allow_scan:
         return units, status, pages, method
     try:
@@ -154,8 +295,7 @@ def read_units(path, ext, allow_scan=True):
                 for n, txt in sorted(r["pages"].items()):
                     k = by_page.get(n)
                     if k is not None:                          # keep the stamp text that was there, then the reading of the picture
-                        units[k] = (f"p.{n}", (units[k][1] + "\n" + txt)[:MAX_UNIT_CHARS])
-                        units[k] = (f"p.{n}{SCAN_LABEL}", units[k][1])
+                        units[k] = (f"p.{n}{SCAN_LABEL}", (units[k][1] + "\n" + txt)[:MAX_UNIT_CHARS])
                     else:
                         units.append((f"p.{n}{SCAN_LABEL}", txt[:MAX_UNIT_CHARS]))
                 units.sort(key=lambda u: int(u[0].split(".")[1].split()[0]) if u[0].startswith("p.") else 10 ** 9)
@@ -163,19 +303,24 @@ def read_units(path, ext, allow_scan=True):
                     units.append(("note", f"[{len(r['skipped'])} scanned page(s) were not read because a document is read up to "
                                           f"{ocr_reader.MAX_PAGES} scanned pages at a time: pages {', '.join(str(n) for n in r['skipped'][:30])}.]"))
                 return units, "extracted", pages, ("mixed" if method == "text" else r["method"])
+            why = (r["error"] or r["status"]).replace("_", " ")
             if units:                                          # the file has text on some pages but the blank ones could not be read
-                units.append(("note", f"[{len(blank_pages)} page(s) have no text of their own and could not be read as pictures "
-                                      f"({(r['error'] or r['status']).replace('_', ' ')}); use Read again once the scan reader is working.]"))
+                units.append(("note", f"[{len(blank_pages)} page(s) have no text of their own and could not be read as pictures ({why}); use Read again once the scan reader is working.]"))
             else:
                 status = r["status"] if r["status"] in ("not_configured", "error", "no_text_found") else status
+                errors.append(("Scanned PDF, but the scan reader failed: " if r["status"] == "error" else "Scanned PDF: ") + why)
         elif ext in SCANNED_EXTENSIONS:
             text, st, pg, how = ocr_reader.extract_text(path, ext, allow_scan=True)
             if st == "extracted" and text.strip():
                 text = re.sub(r"===\s*Page\s*\d+\s*===\s*", "", text).strip()
                 return [("scan" + SCAN_LABEL, text[:MAX_UNIT_CHARS * 3])], "extracted", pg or pages, how
             status = st if st in ("not_configured", "error", "no_text_found") else status
-    except Exception:
-        pass
+            errors.append({"not_configured": "A picture, and no scan reader is set up on the server (ANTHROPIC_API_KEY).",
+                           "error": "A picture, but the scan reader failed; try Read again.",
+                           "no_text_found": "A picture with no readable text."}.get(status, "A picture that could not be read."))
+    except Exception as exc:
+        log.exception("audit vault: scan reading of %s failed", os.path.basename(path))
+        errors.append("The scan reader failed: " + str(exc)[:120])
     return units, status, pages, method
 
 
@@ -226,21 +371,35 @@ def file_document(engagement, source_path, original_filename=None, *, upload_dir
     target = os.path.join(upload_dir, stored)
     (shutil.move if move else shutil.copyfile)(source_path, target)
     ext = _ext(original_filename)
+    errs = []
     if defer_text:                       # big bundles: file now, read the pages afterwards (read_pending) so the request stays short
         units, status, pages = [], "pending", None
     else:
-        units, status, pages, _method = read_units(target, ext, allow_scan=allow_scan)
+        units, status, pages, _method = read_units(target, ext, allow_scan=allow_scan, errors=errs)
     ev = AuditEvidence(
         engagement_id=engagement.id, client_id=engagement.client_id, delivery_id=delivery_id, ref_no=next_evidence_ref(engagement.id),
         title=title or os.path.splitext(original_filename)[0][:300], original_filename=original_filename, stored_filename=stored, sha256=sha,
         size_bytes=os.path.getsize(target), ext=ext, category=category or "Other", supplied_by=supplied_by, date_received=date_received,
-        doc_date=doc_date, is_report=bool(is_report), notes=notes, text_status=status, page_count=pages, uploaded_by_id=user_id)
+        doc_date=doc_date, is_report=bool(is_report), notes=notes, text_status=status, page_count=pages, uploaded_by_id=user_id,
+        text_error=("; ".join(errs)[:300] or None))
     db.session.add(ev)
     db.session.flush()
     for label, text in units:
         db.session.add(AuditEvidenceText(evidence_id=ev.id, engagement_id=engagement.id, unit=label, text=text))
     db.session.commit()
+    if not defer_text:
+        _scope_check(ev, engagement)
     return Filed("filed", ev, "")
+
+
+def _scope_check(ev, engagement=None):
+    """Score a document against the engagement scope (audit_scope.py). Never raises: a failed check must not lose a reading."""
+    try:
+        import audit_scope
+        audit_scope.check_evidence(ev, engagement=engagement)
+    except Exception:
+        db.session.rollback()
+        log.exception("audit vault: scope check of %s failed", getattr(ev, "ref_no", "?"))
 
 
 def read_pending(evidence_id, upload_dir, allow_scan=True):
@@ -250,15 +409,20 @@ def read_pending(evidence_id, upload_dir, allow_scan=True):
         return None
     path = os.path.join(upload_dir, ev.stored_filename)
     if not os.path.isfile(path):
-        ev.text_status = "error"
+        ev.text_status, ev.text_error = "error", "The stored file is missing on the server (it may have been lost in a restart before it was saved)."
         db.session.commit()
         return ev
-    units, status, pages, _m = read_units(path, ev.ext, allow_scan=allow_scan)
+    errs = []
+    started = time.time()
+    units, status, pages, _m = read_units(path, ev.ext, allow_scan=allow_scan, errors=errs)
     AuditEvidenceText.query.filter_by(evidence_id=ev.id).delete()
     for label, text in units:
         db.session.add(AuditEvidenceText(evidence_id=ev.id, engagement_id=ev.engagement_id, unit=label, text=text))
     ev.text_status, ev.page_count = status, pages
+    ev.text_error = ("; ".join(errs)[:300] or None) if status != "extracted" or errs else None
     db.session.commit()
+    log.info("audit vault: read %s (%s) -> %s in %.1fs", ev.ref_no, ev.ext, status, time.time() - started)
+    _scope_check(ev)
     return ev
 
 
