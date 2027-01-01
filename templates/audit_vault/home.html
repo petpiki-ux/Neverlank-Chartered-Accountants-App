@@ -16,6 +16,7 @@
   <a href="{{ base }}?tab=issues" class="{% if tab=='issues' %}active{% endif %}">Issues ({{ counts.issues }})</a>
   <a href="{{ base }}?tab=requests" class="{% if tab=='requests' %}active{% endif %}">Requests ({{ counts.requests }})</a>
   <a href="{{ base }}?tab=report" class="{% if tab=='report' %}active{% endif %}">Running report</a>
+  <a href="{{ base }}?tab=writer" class="{% if tab=='writer' %}active{% endif %}">Report</a>
   <a href="{{ base }}?tab=deliveries" class="{% if tab=='deliveries' %}active{% endif %}">Deliveries</a>
   <a href="{{ base }}?tab=wording" class="{% if tab=='wording' %}active{% endif %}">Report wording check</a>
 </div>
@@ -130,6 +131,8 @@
   setInterval(refresh, 10000);
 })();
 </script>
+{% elif tab == 'writer' %}
+{% include 'audit_vault/_writer_body.html' %}
 {% elif tab == 'bulk' %}
 <div class="card">
   <h3 class="mt-0">Upload a whole folder</h3>

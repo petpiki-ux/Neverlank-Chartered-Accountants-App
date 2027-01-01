@@ -27,6 +27,7 @@ import audit_scope
 import audit_evidence_report as report
 import audit_workpaper_pack as pack
 import audit_reading
+import audit_report
 import ocr_reader
 
 audit_vault_bp = Blueprint("audit_vault", __name__, url_prefix="/engagements/<int:engagement_id>/audit-vault")
@@ -103,6 +104,8 @@ def home(engagement_id):
     elif tab == "report":
         ctx.update(readings=audit_reading.readings_by_code(eng.id), ai=audit_reading.status(), report=report.collect(eng), schedule=report.current_schedule(eng.id), pack_doc=report.current_doc(eng.id, pack.KIND), choices=report.section_choices(), scope_colours=audit_scope.STATUS_COLOURS,
                    queue=_JOBS.qsize(), partial=False)
+    elif tab == "writer":
+        ctx.update(_writer_ctx(eng))
     elif tab == "bulk":
         ctx["pending"] = AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id, AuditEvidence.text_status == "pending").count()
     elif tab == "search":
@@ -419,6 +422,10 @@ def _worker(app):
                     if _e is not None:
                         audit_reading.draft(_e, job[2])
                         _DIRTY.add(job[1])
+                elif job[0] == "writepart":
+                    _e = db.session.get(Engagement, job[1])
+                    if _e is not None:
+                        audit_report.draft(_e, job[2])
                 elif job[0] == "place":
                     report.classify_engagement(job[1])
                     _DIRTY.add(job[1])
@@ -778,3 +785,104 @@ def reading_save(engagement_id, code):
     _DIRTY.add(eng.id)
     _refresh_reports()
     return redirect(url_for("audit_vault.home", engagement_id=eng.id, tab="report") + "#reading-" + code)
+
+
+# ------------------------------------------------------------------------------------------------------------------ the report writer
+def _writer_ctx(eng):
+    import json as _json
+    plan = audit_report.plan(eng)
+    parts = audit_report.parts_by_code(eng.id)
+    a = parts.get("A")
+    try:
+        a_json = _json.loads(a.text) if a is not None and a.text else {}
+    except Exception:
+        a_json = {}
+    return dict(plan=plan, parts=parts, cfg=audit_report.settings(eng), ai=audit_report.status(), a_json=a_json, flags=audit_report.wording_flags(eng),
+                levels=audit_report.CONFIDENCE_LEVELS, schedule=report.current_doc(eng.id, audit_report.KIND))
+
+
+@audit_vault_bp.route("/writer/settings", methods=["POST"])
+@login_required
+def writer_settings(engagement_id):
+    eng = _engagement(engagement_id)
+    audit_report.save_settings(eng, request.form, user_id=current_user.id)
+    flash("Report details saved.", "success")
+    return _back(eng, "writer")
+
+
+@audit_vault_bp.route("/writer/<code>/draft", methods=["POST"])
+@login_required
+def writer_draft(engagement_id, code):
+    """Draft one part: parts A, C, E and F with Claude (facts only, client names masked); B and G are built by the app."""
+    eng = _engagement(engagement_id)
+    res = audit_report.draft(eng, code, overwrite_edited=bool(request.form.get("replace")))
+    msgs = {"ok": (f"Part {code} drafted. Read it against the documents, edit it and save.", "success"),
+            "kept": ("You have edited this part, so it was kept. Tick \"replace my edits\" to draft it again.", "info"),
+            "not_configured": ("Claude is not set up on this server (ANTHROPIC_API_KEY).", "danger"),
+            "no_masking": ("The masking step is not available, so nothing was sent.", "danger"),
+            "needs_parts": (res.get("text") or "Draft the earlier parts first.", "warning"),
+            "no_part": ("There is no such part in this report.", "danger"),
+            "error": ("Claude could not draft it: " + (res.get("text") or "unknown error"), "danger")}
+    m, cat = msgs.get(res["status"], ("Nothing was drafted.", "info"))
+    flash(m, cat)
+    return redirect(url_for("audit_vault.home", engagement_id=eng.id, tab="writer") + "#part-" + code)
+
+
+@audit_vault_bp.route("/writer/draft-all", methods=["POST"])
+@login_required
+def writer_draft_all(engagement_id):
+    """Queue every part in the right order: B and G (built by the app), then C, then E, then A and F (which summarise C and E)."""
+    eng = _engagement(engagement_id)
+    if not audit_report.status()["ready"]:
+        flash("Claude is not set up on this server (ANTHROPIC_API_KEY).", "danger")
+        return _back(eng, "writer")
+    have = audit_report.parts_by_code(eng.id)
+    plan = audit_report.plan(eng)
+    order = [e["code"] for e in plan if e["kind"] == "auto"] + [e["code"] for e in plan if e["kind"] == "term"] + [e["code"] for e in plan if e["kind"] == "issue"] \
+        + [e["code"] for e in plan if e["kind"] in ("summary", "recs")]
+    todo = [c for c in order if not (have.get(c) and (have[c].text or "").strip() and have[c].source in ("edited", "manual"))]
+    _enqueue(current_app._get_current_object(), [("writepart", eng.id, c) for c in todo])
+    flash(f"Writing {len(todo)} part(s) in the background; refresh this tab to see them appear. Parts you have edited are not touched.", "info")
+    return _back(eng, "writer")
+
+
+@audit_vault_bp.route("/writer/<code>/save", methods=["POST"])
+@login_required
+def writer_save(engagement_id, code):
+    import json as _json
+    eng = _engagement(engagement_id)
+    if code == "A":
+        cur = audit_report.get_part(eng.id, "A")
+        try:
+            j = _json.loads(cur.text) if cur is not None and cur.text else {"rows": []}
+        except Exception:
+            j = {"rows": []}
+        j["introduction"] = (request.form.get("intro") or "").strip()
+        for r in j.get("rows", []):
+            r["opinion"] = (request.form.get("op_" + (r.get("code") or "")) or r.get("opinion") or "").strip()
+            cf = request.form.get("conf_" + (r.get("code") or ""))
+            if cf in audit_report.CONFIDENCE_LEVELS:
+                r["confidence"] = cf
+        audit_report.save_text(eng.id, "A", _json.dumps(j), user_id=current_user.id)
+    else:
+        audit_report.save_text(eng.id, code, request.form.get("text") or "", confidence=request.form.get("confidence"), user_id=current_user.id)
+    flash(f"Part {code} saved.", "success")
+    return redirect(url_for("audit_vault.home", engagement_id=eng.id, tab="writer") + "#part-" + code)
+
+
+@audit_vault_bp.route("/writer/report.docx")
+@login_required
+def writer_download(engagement_id):
+    eng = _engagement(engagement_id)
+    buf = audit_report.build_docx(eng)
+    return send_file(buf, as_attachment=True, download_name=f"Audit_Report_{eng.id}_{date.today().isoformat()}.docx",
+                     mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+
+@audit_vault_bp.route("/writer/file", methods=["POST"])
+@login_required
+def writer_file(engagement_id):
+    eng = _engagement(engagement_id)
+    doc = audit_report.file_report(eng, new_version=bool(request.form.get("freeze")), user_id=current_user.id)
+    flash(f"The report is filed under Working Papers (version {doc.version}).", "success")
+    return _back(eng, "writer")

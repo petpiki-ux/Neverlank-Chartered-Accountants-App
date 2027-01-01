@@ -154,3 +154,22 @@ class AuditSectionReading(db.Model):
     drafted_at = db.Column(db.DateTime)
     edited_at = db.Column(db.DateTime)
     edited_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+
+
+class AuditReportPart(db.Model):
+    """One part of the court/audit report written from the Audit Vault (audit_report.py): A summary and opinion, B scope and limits, C1.. one opinion per
+    term of reference, E1.. other matters (one per issue), F recommendations, G outstanding items; code SET holds the report's cover details as JSON.
+    Drafted by Claude from the file's own facts (client names masked) or built by the app, then edited by a person."""
+    __tablename__ = "audit_report_part"
+    __table_args__ = (db.UniqueConstraint("engagement_id", "code", name="uq_audit_report_part"),)
+    id = db.Column(db.Integer, primary_key=True)
+    engagement_id = db.Column(db.Integer, db.ForeignKey("engagement.id"), nullable=False, index=True)
+    code = db.Column(db.String(12), nullable=False)
+    title = db.Column(db.String(300))
+    text = db.Column(db.Text)
+    confidence = db.Column(db.String(24))                              # Low / Low to medium / Medium / High - for the term-of-reference opinions
+    source = db.Column(db.String(8), default="claude")                 # claude / auto (built by the app) / edited / manual
+    model = db.Column(db.String(60))
+    drafted_at = db.Column(db.DateTime)
+    edited_at = db.Column(db.DateTime)
+    edited_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))

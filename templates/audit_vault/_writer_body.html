@@ -1,0 +1,59 @@
+{# The report writer tab: the parts of the court / audit report, each drafted from the file's facts, edited here, then built as a Word report. #}
+<div class="card">
+  <h3 class="mt-0">Write the report</h3>
+  <p class="muted" style="font-size:12.5px;margin:0 0 8px;">The report follows the firm's court-report layout: A summary and opinion, B scope and limits, C an opinion on each term of reference, E each matter on the issues register, F recommendations, G outstanding items.
+    The app builds B and G from the file. Claude writes A, C, E and F <strong>from the file's own facts</strong> - documents, figures found, cross-checks, the issues register, the working-paper readings, the requests and limitations - citing the E-refs; it is told to treat an unanswered query as a limitation, keep statements apart from documents, give no view on motive, and cite law only where the file supplies it.
+    Client names are masked and page images are never sent. Every part is a draft for you to check against the documents and edit.</p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+    <form method="post" action="{{ url_for('audit_vault.writer_draft_all', engagement_id=engagement.id) }}" class="inline" onsubmit="return confirm('Draft every part of the report with Claude, from the file\'s facts (client names masked, no page images)? Parts you have edited are not touched. This uses API credit: roughly one request per term of reference and per issue.');"><button class="btn gold" type="submit" {% if not ai.ready %}disabled title="{{ ai.why }}"{% endif %}>Draft the whole report</button></form>
+    <a class="btn secondary" href="{{ url_for('audit_vault.writer_download', engagement_id=engagement.id) }}">Download the report (Word)</a>
+    <form method="post" action="{{ url_for('audit_vault.writer_file', engagement_id=engagement.id) }}" class="inline"><button class="btn secondary" type="submit">File it under Working Papers</button> <label style="font-size:12px;"><input type="checkbox" name="freeze" value="1"> as a new version</label></form>
+    {% if schedule %}<span class="muted" style="font-size:12px;">Filed: version {{ schedule.version }}, {{ schedule.uploaded_at.strftime('%d %b %Y %H:%M') if schedule.uploaded_at }} UTC - <a href="{{ url_for('engagements.download_document', doc_id=schedule.id) }}">open</a></span>{% endif %}
+    {% if not ai.ready %}<span style="color:#b00020;font-size:12.5px;">{{ ai.why }}</span>{% endif %}
+  </div>
+  {% if flags %}<div style="margin-top:10px;padding:8px 10px;background:#fdecea;border:1px solid #f3b5ad;border-radius:4px;font-size:12.5px;"><strong>Wording the firm does not allow in a Court report</strong> (fix these before filing):
+    <ul style="margin:4px 0 0 18px;">{% for code, phrase, line in flags[:12] %}<li>Part {{ code }}: "<strong>{{ phrase }}</strong>" - {{ line }}</li>{% endfor %}</ul></div>{% endif %}
+</div>
+
+<div class="card"><h3 class="mt-0">Report details</h3>
+  <form method="post" action="{{ url_for('audit_vault.writer_settings', engagement_id=engagement.id) }}" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px;">
+    <label style="font-size:12px;">Our reference<input type="text" name="our_ref" value="{{ cfg.our_ref }}"></label>
+    <label style="font-size:12px;">Case / order reference<input type="text" name="case" value="{{ cfg.case }}" placeholder="e.g. HH 879-26; HCH 5524/23"></label>
+    <label style="font-size:12px;">Report date<input type="text" name="date" value="{{ cfg.date }}"></label>
+    <label style="font-size:12px;">Subtitle<input type="text" name="subtitle" value="{{ cfg.subtitle }}"></label>
+    <label style="font-size:12px;">Differences below this are ignored<input type="text" name="threshold" value="{{ cfg.threshold }}"></label>
+    <label style="font-size:12px;">Currency symbol<input type="text" name="currency" value="{{ cfg.currency }}"></label>
+    <label style="font-size:12px;grid-column:1/-1;">Status line<textarea name="status" rows="2">{{ cfg.status }}</textarea></label>
+    <div><button class="btn small gold" type="submit">Save details</button></div>
+  </form>
+</div>
+
+{% for e in plan %}{% set p = parts.get(e.code) %}
+<div class="card" id="part-{{ e.code }}">
+  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+    <h3 class="mt-0" style="margin-bottom:4px;">{{ e.title }}</h3>
+    <span class="muted" style="font-size:12px;">{% if p and p.text %}{% if p.source == 'claude' %}drafted by Claude {{ p.drafted_at.strftime('%d %b %Y') if p.drafted_at }} - not reviewed{% elif p.source == 'auto' %}built from the file{% elif p.source == 'edited' %}drafted, then edited{% else %}written by a person{% endif %}{% else %}not written yet{% endif %}</span>
+  </div>
+  {% if e.kind == 'summary' %}
+    <form method="post" action="{{ url_for('audit_vault.writer_save', engagement_id=engagement.id, code='A') }}">
+      {% if a_json %}
+        <textarea name="intro" rows="3" style="width:100%;font-size:12.5px;">{{ a_json.get('introduction', '') }}</textarea>
+        {% for r in a_json.get('rows', []) %}<div style="margin-top:8px;"><strong style="font-size:12.5px;">{{ r.term }}</strong>
+          <select name="conf_{{ r.code }}" style="width:auto;">{% for l in levels %}<option {% if (r.confidence or '') == l %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+          <textarea name="op_{{ r.code }}" rows="4" style="width:100%;font-size:12.5px;">{{ r.opinion }}</textarea></div>{% endfor %}
+        <button class="btn small gold" type="submit" style="margin-top:6px;">Save summary</button>
+      {% else %}<p class="muted" style="font-size:12.5px;">Written from the opinions under Part C once they exist.</p>{% endif %}
+    </form>
+  {% else %}
+    <form method="post" action="{{ url_for('audit_vault.writer_save', engagement_id=engagement.id, code=e.code) }}">
+      <textarea name="text" rows="{{ 12 if p and p.text else 3 }}" style="width:100%;font-size:12.5px;" placeholder="{{ 'Built from the file when you press the button.' if e.kind == 'auto' else 'Not written yet.' }}">{{ p.text if p and p.text else '' }}</textarea>
+      {% if e.kind == 'term' %}<label style="font-size:12px;">Confidence <select name="confidence" style="width:auto;"><option value="">-</option>{% for l in levels %}<option {% if p and p.confidence == l %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></label>{% endif %}
+      <button class="btn small gold" type="submit">Save</button>
+    </form>
+  {% endif %}
+  <form method="post" action="{{ url_for('audit_vault.writer_draft', engagement_id=engagement.id, code=e.code) }}" class="inline" {% if e.kind != 'auto' %}onsubmit="return confirm('Send the facts for this part to Claude to draft it? Client names are masked; page images are never sent.');"{% endif %}>
+    <button class="btn small secondary" type="submit" {% if e.kind != 'auto' and not ai.ready %}disabled title="{{ ai.why }}"{% endif %}>{% if e.kind == 'auto' %}Build from the file{% elif p and p.text %}Draft again with Claude{% else %}Draft with Claude{% endif %}</button>
+    {% if p and p.source in ('edited','manual') %}<label style="font-size:11.5px;"><input type="checkbox" name="replace" value="1"> replace my edits</label>{% endif %}
+  </form>
+</div>
+{% endfor %}
