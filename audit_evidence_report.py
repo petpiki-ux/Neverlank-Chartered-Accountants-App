@@ -58,7 +58,7 @@ WP_RULES = [
     ("N4600", "Equity & Reserves", (), ["retained earnings", "statement of changes in equity", "reserves", "revaluation reserve", "dividend declared", "dividends declared"]),
     ("N5100", "Revenue", (), ["revenue", "sales invoice", "sales ledger", "turnover", "customer contract", "fee income", "rental income", "sales", "invoice to customer", "tax invoice"]),
     ("N5200", "Payroll & Staff Costs", ("Payroll and staff",), ["payroll", "payslip", "pay slip", "salary", "salaries", "wages", "nssa", "paye", "employment contract", "leave pay", "pension", "staff costs", "employee", "severance", "retrenchment", "gratuity"]),
-    ("N5300", "Operating Expenses", (), ["expense claim", "expenses", "receipt", "utility bill", "electricity", "zesa", "water bill", "rent paid", "telephone", "fuel", "repairs and maintenance", "legal fees", "legal costs", "audit fees", "travel", "subsistence", "insurance premium", "advertising"]),
+    ("N5300", "Operating Expenses", (), ["expense claim", "expenses", "receipt", "utility bill", "electricity", "zesa", "water bill", "rent paid", "telephone", "fuel", "repairs and maintenance", "legal fees", "legal costs", "fee note", "fee notes", "advocate", "counsel", "professional fees", "audit fees", "travel", "subsistence", "insurance premium", "advertising"]),
     ("N5400", "Other Income / Expenses & FX", (), ["exchange gain", "exchange loss", "foreign exchange", "forex", "rbz rate", "interbank rate", "other income", "gain on disposal", "loss on disposal"]),
     ("N6100", "Related Parties", (), ["related party", "related parties", "common director", "directors interest", "connected person", "key management", "sole shareholder", "associate company", "holding company", "subsidiary"]),
     ("N6200", "Going Concern", (), ["going concern", "cash flow forecast", "cashflow forecast", "budget and forecast", "insolvency", "liquidation", "judicial management", "business rescue", "material uncertainty"]),
@@ -101,6 +101,19 @@ def section_labels():
     return out
 
 
+def section_contents():
+    """{code: 'what the firm says belongs in this section'} from the Filing Index (its 'typical contents' text)."""
+    out = {}
+    try:
+        from models import FilingIndexSection
+        for row in FilingIndexSection.query.filter(FilingIndexSection.is_permanent.is_(False)).all():
+            if row.code and row.typical_contents:
+                out[row.code] = row.typical_contents
+    except Exception:
+        db.session.rollback()
+    return out
+
+
 def section_choices():
     """[(code, 'N3100 Cash & Bank'), ...] for the drop-down on a document's page: every current-file section of the Filing Index."""
     labels = section_labels()
@@ -115,6 +128,83 @@ def section_choices():
     if not codes:
         codes = sorted(r[0] for r in WP_RULES)
     return [(c, f"{c} {labels.get(c, c)}") for c in codes]
+
+
+# ------------------------------------------------------------------------------------------------------------------ facts found in a document
+FACT_UNITS = 220                  # pages/sheets read for figures, dates and reference numbers
+FACT_CHARS = 300000
+MAX_AMOUNTS = 250
+_MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
+_DATE_TEXT = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?[\s/\-\.]+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s/\-\.,]+((?:19|20)\d{2})\b", re.I)
+_DATE_NUM = re.compile(r"(?<![\d/.\-])(\d{1,2})[/\.](\d{1,2})[/\.]((?:19|20)\d{2})(?![\d/])")
+_DATE_ISO = re.compile(r"\b((?:19|20)\d{2})-(\d{2})-(\d{2})\b")
+_AMOUNT = re.compile(r"(?<![\w.,])(?:(US\$|USD|ZWG|ZiG|ZWL|ZAR|R|\$)\s?)?(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{3,}\.\d{2})(?![\d,]|\.\d|\s?%)", re.I)
+_REF = re.compile(r"\b((?:INV|SIV|PIV|PAY|GRN|PO|RCT|JNL|CR|HCH|HC|HH|SC|LC|ITF|QPD)\s?[-/]?\s?\d[\d/\-]{2,})\b")
+_REF_WORDS = re.compile(r"(?:invoice|receipt|case|reference|ref|cheque|chq|voucher)\s*(?:no\.?|number|#)?\s*[:.]?\s*([A-Z0-9][A-Z0-9/\-]{3,})", re.I)
+
+
+def _valid_date(y, m, d):
+    try:
+        if 1970 <= y <= 2035:
+            return date(y, m, d)
+    except ValueError:
+        pass
+    return None
+
+
+def extract_facts(text):
+    """Dates, money amounts and reference numbers found in a document's text (no AI). -> {"dates": [first, last, n], "amounts": ["USD 3000.00", ...], "refs": [...]}"""
+    text = (text or "")[:FACT_CHARS]
+    dates = []
+    for m in _DATE_TEXT.finditer(text):
+        d = _valid_date(int(m.group(3)), _MONTHS[m.group(2).lower()[:3]], int(m.group(1)))
+        if d:
+            dates.append(d)
+    for m in _DATE_NUM.finditer(text):
+        d = _valid_date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+        if d:
+            dates.append(d)
+    for m in _DATE_ISO.finditer(text):
+        d = _valid_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        if d:
+            dates.append(d)
+    counts = {}
+    for m in _AMOUNT.finditer(text):
+        cur = (m.group(1) or "").upper().replace("US$", "USD").replace("$", "USD").replace("ZIG", "ZWG")
+        cur = "USD" if cur in ("USD",) else ("ZAR" if cur == "R" else cur)
+        num = m.group(2).replace(",", "")
+        try:
+            v = float(num)
+        except ValueError:
+            continue
+        if v < 100 or (1990 <= v <= 2035 and "." not in num):
+            continue
+        key = (cur + " " if cur else "") + f"{v:.2f}"
+        counts[key] = counts.get(key, 0) + 1
+    amounts = [k for k, _n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))][:MAX_AMOUNTS]
+    refs = []
+    for rx in (_REF, _REF_WORDS):
+        for m in rx.finditer(text):
+            r = re.sub(r"\s+", "", m.group(1)).upper()
+            if r not in refs and len(r) <= 24 and any(ch.isdigit() for ch in r) and not re.fullmatch(r"(19|20)\d{2}", r):
+                refs.append(r)
+            if len(refs) >= 14:
+                break
+    out = {"amounts": amounts, "refs": refs[:14]}
+    out["dates"] = [min(dates).isoformat(), max(dates).isoformat(), len(dates)] if dates else []
+    return out
+
+
+def _fact_text(ev):
+    from models import AuditEvidenceText
+    parts, n = [], 0
+    for t in AuditEvidenceText.query.filter_by(evidence_id=ev.id).order_by(AuditEvidenceText.id).limit(FACT_UNITS).all():
+        s = t.text or ""
+        parts.append(s)
+        n += len(s)
+        if n >= FACT_CHARS:
+            break
+    return "\n".join(parts)
 
 
 # ------------------------------------------------------------------------------------------------------------------ placing a document
@@ -205,9 +295,15 @@ def classify_evidence(ev, commit=True, force=False):
     unit, snippet = (None, None)
     if (ev.text_status or "") == "extracted":
         unit, snippet = _passage(ev, why + scope_words)
+    facts = {}
+    if (ev.text_status or "") == "extracted":
+        try:
+            facts = extract_facts(_fact_text(ev))
+        except Exception:
+            log.exception("audit evidence: could not extract facts from %s", getattr(ev, "ref_no", "?"))
     ev.wp_code = code or UNALLOCATED
     ev.wp_source = "manual" if manual else "auto"
-    ev.wp_note = json.dumps({"why": why, "score": score, "passage": snippet, "unit": unit})
+    ev.wp_note = json.dumps({"why": why, "score": score, "passage": snippet, "unit": unit, "facts": facts})
     if commit:
         db.session.commit()
     return ev.wp_code
@@ -277,7 +373,8 @@ def _doc_row(ev, labels):
         "scope": ev.scope_status or "", "scope_label": audit_scope.STATUS_LABELS.get(ev.scope_status or "", "Not checked"),
         "scope_score": ev.scope_score or 0, "scope_top": (top or {}).get("text", "")[:160], "code": ev.wp_code or UNALLOCATED,
         "wp_manual": (ev.wp_source or "") == "manual", "why": wn.get("why") or [], "passage": wn.get("passage") or "", "unit": wn.get("unit") or "",
-        "is_report": bool(ev.is_report), "uploaded_at": ev.uploaded_at,
+        "is_report": bool(ev.is_report), "uploaded_at": ev.uploaded_at, "received": _fmt_date(ev.date_received), "sha": ev.sha256 or "",
+        "scope_warning": (sn.get("note") or "") if (ev.scope_status or "") in ("in_scope", "related", "no_link", "excluded") else "", "facts": wn.get("facts") or {}, "notes": ev.notes or "", "ext": ev.ext or "",
     }
 
 
@@ -480,45 +577,53 @@ def build_docx(engagement, data):
 
 
 # ------------------------------------------------------------------------------------------------------------------ filing as a working paper
-def current_schedule(engagement_id):
+def current_doc(engagement_id, kind=KIND):
     from models import Document
-    return Document.query.filter_by(engagement_id=engagement_id, workpaper_kind=KIND, is_current_version=True).order_by(Document.version.desc()).first()
+    return Document.query.filter_by(engagement_id=engagement_id, workpaper_kind=kind, is_current_version=True).order_by(Document.version.desc()).first()
 
 
-def _register_tab():
+def current_schedule(engagement_id):
+    return current_doc(engagement_id, KIND)
+
+
+def _register_tab(kind=KIND):
     try:
         import engagements as eng
-        eng.WORKPAPER_KIND_TABS.setdefault(KIND, "documents")
+        eng.WORKPAPER_KIND_TABS.setdefault(kind, "documents")
     except Exception:
         pass
 
 
-def file_schedule(engagement, *, new_version=False, user_id=None):
-    """Build the schedule and file it under the engagement's Working Papers. Rewrites the current version in place unless it has been
-    reviewed or signed (or new_version is asked for), in which case a new version is filed. Returns the Document."""
+def file_generated(engagement, kind, stem, ext, buf, reference, category=CATEGORY_LABEL, new_version=False, user_id=None, notes=None):
+    """File a generated working paper. Rewrites the current version in place unless it has been reviewed or signed (or new_version is asked
+    for), in which case a new version is filed and the signed one stays as it was. Returns the Document."""
     from flask import current_app
     from models import Document
-    _register_tab()
-    buf = build_docx(engagement, collect(engagement))
+    _register_tab(kind)
     folder = current_app.config["UPLOAD_FOLDER"]
-    cur = current_schedule(engagement.id)
+    cur = current_doc(engagement.id, kind)
     frozen = cur is not None and bool(getattr(cur, "reviewed_by_id", None) or getattr(cur, "partner_signed_by_id", None))
     if cur is not None and not new_version and not frozen:
-        path = os.path.join(folder, cur.stored_filename)
-        with open(path, "wb") as f:
+        with open(os.path.join(folder, cur.stored_filename), "wb") as f:
             f.write(buf.getvalue())
         cur.uploaded_at = datetime.utcnow()
         db.session.commit()
         return cur
-    prior = Document.query.filter_by(engagement_id=engagement.id, workpaper_kind=KIND).all()
+    prior = Document.query.filter_by(engagement_id=engagement.id, workpaper_kind=kind).all()
     for p in prior:
         p.is_current_version = False
-    stored = f"eng{engagement.id}_wp_{KIND}_{uuid.uuid4().hex[:10]}.docx"
+    stored = f"eng{engagement.id}_wp_{kind}_{uuid.uuid4().hex[:10]}.{ext}"
     with open(os.path.join(folder, stored), "wb") as f:
         f.write(buf.getvalue())
-    doc = Document(engagement_id=engagement.id, original_filename=f"{FILE_STEM}.docx", stored_filename=stored, category=CATEGORY_LABEL, reference=REFERENCE,
-                   version=len(prior) + 1, uploaded_by_id=user_id, uploaded_at=datetime.utcnow(), is_generated=True, workpaper_kind=KIND, is_current_version=True,
-                   notes="Built and refreshed by the Audit Vault as documents are read. File a new version to freeze it for review.")
+    doc = Document(engagement_id=engagement.id, original_filename=f"{stem}.{ext}", stored_filename=stored, category=category, reference=reference,
+                   version=len(prior) + 1, uploaded_by_id=user_id, uploaded_at=datetime.utcnow(), is_generated=True, workpaper_kind=kind, is_current_version=True,
+                   notes=notes or "Built and refreshed by the Audit Vault as documents are read. File a new version to freeze it for review.")
     db.session.add(doc)
     db.session.commit()
     return doc
+
+
+def file_schedule(engagement, *, new_version=False, user_id=None):
+    """Build the Audit Evidence Schedule (Word) and file it under the engagement's Working Papers. Returns the Document."""
+    buf = build_docx(engagement, collect(engagement))
+    return file_generated(engagement, KIND, FILE_STEM, "docx", buf, REFERENCE, new_version=new_version, user_id=user_id)

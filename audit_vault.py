@@ -25,6 +25,8 @@ from models import (AuditDelivery, AuditEvidence, AuditIssue, AuditIssueEvidence
 import audit_vault_service as svc
 import audit_scope
 import audit_evidence_report as report
+import audit_workpaper_pack as pack
+import audit_reading
 import ocr_reader
 
 audit_vault_bp = Blueprint("audit_vault", __name__, url_prefix="/engagements/<int:engagement_id>/audit-vault")
@@ -99,7 +101,7 @@ def home(engagement_id):
                                                           AuditEvidence.text_status.in_(["no_text_found", "error", "unsupported_format", "not_configured"])).count(),
                    scan_reader=ocr_reader.status_summary())
     elif tab == "report":
-        ctx.update(report=report.collect(eng), schedule=report.current_schedule(eng.id), choices=report.section_choices(), scope_colours=audit_scope.STATUS_COLOURS,
+        ctx.update(readings=audit_reading.readings_by_code(eng.id), ai=audit_reading.status(), report=report.collect(eng), schedule=report.current_schedule(eng.id), pack_doc=report.current_doc(eng.id, pack.KIND), choices=report.section_choices(), scope_colours=audit_scope.STATUS_COLOURS,
                    queue=_JOBS.qsize(), partial=False)
     elif tab == "bulk":
         ctx["pending"] = AuditEvidence.query.filter(AuditEvidence.engagement_id == eng.id, AuditEvidence.text_status == "pending").count()
@@ -412,6 +414,11 @@ def _worker(app):
                     audit_scope.check_engagement(job[1])
                     report.classify_engagement(job[1], only_unplaced=True)
                     _DIRTY.add(job[1])
+                elif job[0] == "reading":
+                    _e = db.session.get(Engagement, job[1])
+                    if _e is not None:
+                        audit_reading.draft(_e, job[2])
+                        _DIRTY.add(job[1])
                 elif job[0] == "place":
                     report.classify_engagement(job[1])
                     _DIRTY.add(job[1])
@@ -453,6 +460,7 @@ def _refresh_reports():
             eng = db.session.get(Engagement, eid)
             if eng is not None:
                 report.file_schedule(eng)
+                pack.file_pack(eng)
                 _LAST_REPORT[eid] = time.time()
         except Exception:
             db.session.rollback()
@@ -663,8 +671,8 @@ def report_body(engagement_id):
     """Only the body of the running report - the page asks for this every few seconds while documents are being read."""
     eng = _engagement(engagement_id)
     by, _sc = _counts(eng)
-    return render_template("audit_vault/_report_body.html", engagement=eng, report=report.collect(eng), schedule=report.current_schedule(eng.id),
-                           scope_colours=audit_scope.STATUS_COLOURS, queue=_JOBS.qsize(), pending=by.get("pending", 0), partial=True)
+    return render_template("audit_vault/_report_body.html", engagement=eng, report=report.collect(eng), readings=audit_reading.readings_by_code(eng.id), ai=audit_reading.status(), schedule=report.current_schedule(eng.id),
+                           pack_doc=report.current_doc(eng.id, pack.KIND), scope_colours=audit_scope.STATUS_COLOURS, queue=_JOBS.qsize(), pending=by.get("pending", 0), partial=True)
 
 
 @audit_vault_bp.route("/report.docx")
@@ -677,13 +685,24 @@ def report_download(engagement_id):
                      mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 
 
+@audit_vault_bp.route("/report/pack.xlsx")
+@login_required
+def pack_download(engagement_id):
+    """The Working Paper Pack (Excel) built now; nothing is filed."""
+    eng = _engagement(engagement_id)
+    buf = pack.build_pack(eng)
+    return send_file(buf, as_attachment=True, download_name=f"Audit_Working_Paper_Pack_{eng.id}_{date.today().isoformat()}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 @audit_vault_bp.route("/report/file", methods=["POST"])
 @login_required
 def report_file(engagement_id):
     """File the Audit Evidence Schedule under the engagement's Working Papers now (a new version when "freeze" is ticked)."""
     eng = _engagement(engagement_id)
     doc = report.file_schedule(eng, new_version=bool(request.form.get("freeze")), user_id=current_user.id)
-    flash(f"Audit Evidence Schedule filed under Working Papers (version {doc.version}). It is refreshed automatically as documents are read"
+    pk = pack.file_pack(eng, new_version=bool(request.form.get("freeze")), user_id=current_user.id)
+    flash(f"Audit Evidence Schedule (version {doc.version}) and Working Paper Pack (version {pk.version}) filed under Working Papers. They are refreshed automatically as documents are read"
           + (" - this version is now frozen; the next refresh will file a newer one." if request.form.get("freeze") else "."), "success")
     return _back(eng, "report")
 
@@ -712,3 +731,50 @@ def evidence_section(engagement_id, evidence_id):
         flash("Working paper section saved." if code else "The app will place this document itself.", "success")
         _refresh_reports()
     return redirect(url_for("audit_vault.evidence_detail", engagement_id=eng.id, evidence_id=ev.id))
+
+
+@audit_vault_bp.route("/report/reading/<code>/draft", methods=["POST"])
+@login_required
+def reading_draft(engagement_id, code):
+    """Ask Claude for a draft reading of one section's result (figures and passages only, client names masked). Replaces an earlier draft; an
+    edited reading is kept unless "replace" is ticked."""
+    eng = _engagement(engagement_id)
+    res = audit_reading.draft(eng, code, overwrite_edited=bool(request.form.get("replace")))
+    msgs = {"ok": ("Draft reading saved for " + code + ". Read it against the documents, edit it, and save.", "success"),
+            "kept": ("You have already edited this reading, so it was kept. Tick \"replace my edits\" to draft again.", "info"),
+            "not_configured": ("Claude is not set up on this server (ANTHROPIC_API_KEY).", "danger"),
+            "no_masking": ("The masking step is not available, so nothing was sent.", "danger"),
+            "no_section": ("That section has no documents.", "danger"),
+            "error": ("Claude could not draft the reading: " + (res.get("text") or "unknown error"), "danger")}
+    m, cat = msgs.get(res["status"], ("Nothing was drafted.", "info"))
+    flash(m, cat)
+    if res["status"] == "ok":
+        _DIRTY.add(eng.id)
+        _refresh_reports()
+    return redirect(url_for("audit_vault.home", engagement_id=eng.id, tab="report") + "#reading-" + code)
+
+
+@audit_vault_bp.route("/report/reading/draft-all", methods=["POST"])
+@login_required
+def reading_draft_all(engagement_id):
+    """Draft the readings of every section that has none yet, one after another in the background."""
+    eng = _engagement(engagement_id)
+    if not audit_reading.status()["ready"]:
+        flash("Claude is not set up on this server (ANTHROPIC_API_KEY).", "danger")
+        return _back(eng, "report")
+    have = audit_reading.readings_by_code(eng.id)
+    codes = [s["code"] for s in report.collect(eng)["sections"] if s["code"] != report.UNALLOCATED and s["code"] not in have and any(d["status"] == "extracted" for d in s["docs"])]
+    _enqueue(current_app._get_current_object(), [("reading", eng.id, c) for c in codes])
+    flash(f"Drafting {len(codes)} reading(s) with Claude in the background; they appear on this tab and in the pack as each is done." if codes else "Every section already has a reading.", "info")
+    return _back(eng, "report")
+
+
+@audit_vault_bp.route("/report/reading/<code>/save", methods=["POST"])
+@login_required
+def reading_save(engagement_id, code):
+    eng = _engagement(engagement_id)
+    audit_reading.save_text(eng.id, code, request.form.get("text") or "", user_id=current_user.id)
+    flash("Reading saved.", "success")
+    _DIRTY.add(eng.id)
+    _refresh_reports()
+    return redirect(url_for("audit_vault.home", engagement_id=eng.id, tab="report") + "#reading-" + code)

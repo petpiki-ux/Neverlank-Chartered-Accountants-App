@@ -138,3 +138,19 @@ class AuditRequest(db.Model):
     evidence_id = db.Column(db.Integer, db.ForeignKey("audit_evidence.id"))
     created_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class AuditSectionReading(db.Model):
+    """The preparer's "reading of the result" for one working paper section of the Audit Vault pack (audit_reading.py): drafted by Claude from the
+    section's figures and passages (client identifiers masked) and then edited by a person, or written by hand. One row per section."""
+    __tablename__ = "audit_section_reading"
+    __table_args__ = (db.UniqueConstraint("engagement_id", "code", name="uq_audit_section_reading"),)
+    id = db.Column(db.Integer, primary_key=True)
+    engagement_id = db.Column(db.Integer, db.ForeignKey("engagement.id"), nullable=False, index=True)
+    code = db.Column(db.String(8), nullable=False)                    # the Filing Index section, e.g. N3100
+    text = db.Column(db.Text)
+    source = db.Column(db.String(8), default="claude")                # claude (as drafted) / edited (a person changed it) / manual (written by hand)
+    model = db.Column(db.String(60))
+    drafted_at = db.Column(db.DateTime)
+    edited_at = db.Column(db.DateTime)
+    edited_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))

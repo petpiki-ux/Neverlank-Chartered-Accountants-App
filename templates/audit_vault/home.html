@@ -119,7 +119,7 @@
   var box = document.getElementById('report_body'), url = {{ url_for('audit_vault.report_body', engagement_id=engagement.id)|tojson }}, busy = false;
   function open_codes(){ var o = {}; box.querySelectorAll('details[data-code]').forEach(function(d){ o[d.getAttribute('data-code')] = d.open; }); return o; }
   function refresh(){
-    if (busy || document.hidden) return; busy = true;
+    if (busy || document.hidden || box.getAttribute('data-dirty') === '1' || (document.activeElement && document.activeElement.tagName === 'TEXTAREA')) return; busy = true;
     fetch(url, {credentials: 'same-origin', cache: 'no-store'}).then(function(r){ return r.ok ? r.text() : null; }).then(function(html){
       busy = false; if (!html) return;
       var keep = open_codes(), y = window.scrollY; box.innerHTML = html;
