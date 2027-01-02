@@ -13,6 +13,7 @@ import os
 from datetime import datetime
 
 from extensions import db
+from sqlalchemy.exc import IntegrityError
 
 log = logging.getLogger(__name__)
 
@@ -162,11 +163,21 @@ def draft(engagement, code, *, overwrite_edited=False):
         return {"status": "error", "text": str(exc)[:300]}
     if not answer:
         return {"status": "error", "text": "Claude returned no text."}
-    r = existing or AuditSectionReading(engagement_id=engagement.id, code=code)
-    r.text, r.source, r.model, r.drafted_at, r.edited_at, r.edited_by_id = answer, "claude", model, datetime.utcnow(), None, None
-    db.session.add(r)
-    db.session.commit()
-    return {"status": "ok", "text": answer}
+    # The Claude call can take a minute; a draft-all job or another click may have saved this section meanwhile, so look again before writing
+    # and, if the two still collide on the unique (engagement, section) key, update the row that won instead of failing.
+    for attempt in (1, 2):
+        db.session.rollback() if attempt == 2 else None
+        r = get(engagement.id, code) or AuditSectionReading(engagement_id=engagement.id, code=code)
+        if r.id is not None and r.source in ("edited", "manual") and not overwrite_edited:
+            return {"status": "kept", "text": r.text or ""}
+        r.text, r.source, r.model, r.drafted_at, r.edited_at, r.edited_by_id = answer, "claude", model, datetime.utcnow(), None, None
+        db.session.add(r)
+        try:
+            db.session.commit()
+            return {"status": "ok", "text": answer}
+        except IntegrityError:
+            db.session.rollback()
+    return {"status": "error", "text": "This reading was being saved by another request; press Draft again."}
 
 
 def label(r):

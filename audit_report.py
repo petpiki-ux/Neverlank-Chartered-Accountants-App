@@ -25,6 +25,7 @@ import re
 from datetime import date, datetime
 
 from extensions import db
+from sqlalchemy.exc import IntegrityError
 
 log = logging.getLogger(__name__)
 
@@ -84,16 +85,23 @@ def parts_by_code(engagement_id):
 
 def _put(engagement_id, code, *, title=None, text, source, confidence=None, model=None, user_id=None):
     from models import AuditReportPart
-    p = get_part(engagement_id, code) or AuditReportPart(engagement_id=engagement_id, code=code)
-    p.title, p.text, p.source, p.confidence, p.model = title or p.title, text, source, confidence, model
-    now = datetime.utcnow()
-    if source in ("claude", "auto"):
-        p.drafted_at, p.edited_at, p.edited_by_id = now, None, None
-    else:
-        p.edited_at, p.edited_by_id = now, user_id
-    db.session.add(p)
-    db.session.commit()
-    return p
+    for attempt in (1, 2):
+        if attempt == 2:
+            db.session.rollback()
+        p = get_part(engagement_id, code) or AuditReportPart(engagement_id=engagement_id, code=code)
+        p.title, p.text, p.source, p.confidence, p.model = title or p.title, text, source, confidence, model
+        now = datetime.utcnow()
+        if source in ("claude", "auto"):
+            p.drafted_at, p.edited_at, p.edited_by_id = now, None, None
+        else:
+            p.edited_at, p.edited_by_id = now, user_id
+        db.session.add(p)
+        try:
+            db.session.commit()
+            return p
+        except IntegrityError:      # another request saved this part at the same moment: update that row instead
+            db.session.rollback()
+    return get_part(engagement_id, code)
 
 
 def save_text(engagement_id, code, text, confidence=None, user_id=None):
